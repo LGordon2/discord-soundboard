@@ -1,3 +1,4 @@
+import { createUploadVictory } from './upload-victory';
 import { renderEmojiSelection } from './emoji-selection';
 import { isSingleEmojiValue, singleEmojiMessage } from './single-emoji';
 import { loadDiscordSession, subscribeDiscordSession } from './discord-account';
@@ -6,6 +7,7 @@ import { createUploadEditor } from './upload-editor';
 import { customEmojiChoices } from './sound-metadata';
 
 export const initSoundUpload = (stopOtherAudio: () => void = () => {}) => {
+    const victory = createUploadVictory(stopOtherAudio);
     const dialog = document.getElementById('sound-upload') as HTMLDialogElement;
     const form = document.getElementById('sound-upload-form') as HTMLFormElement;
     const fields = document.getElementById('sound-upload-fields') as HTMLFieldSetElement;
@@ -121,6 +123,7 @@ export const initSoundUpload = (stopOtherAudio: () => void = () => {}) => {
         if (!editor.valid()) {error.textContent = 'Choose a valid clip up to five seconds.';showStep(1);return;}
         if (step !== 2) {showStep(2);return;}
         if (!isSingleEmojiValue(emoji.value)) {error.textContent = singleEmojiMessage;choose.focus();return;}
+        victory.prepare();
         editor.stop();
         const clip = editor.selection();
         const body = new FormData();
@@ -143,6 +146,7 @@ export const initSoundUpload = (stopOtherAudio: () => void = () => {}) => {
             const status = document.getElementById('upload-status')!;
             status.textContent = `${result.name} added to the library. Use + or "Choose slot" to upload it to Discord.`; status.hidden = false;
             form.reset(); emoji.value='';syncEmojiChoice(); automaticName = ''; showStep(0); dialog.close();
+            victory.play();
         } catch (failure) {error.textContent = failure instanceof Error ? failure.message : 'Upload failed. Please try again.';}
         finally {busy = false; fields.disabled = false; cancel.disabled = false; save.disabled = !canUpload; save.removeAttribute('aria-busy'); save.textContent = 'Add to library';back.disabled=false;next.disabled=!editor.valid();}
     });

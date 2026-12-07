@@ -81,6 +81,8 @@ local storage. Turning preview off restores the existing layout and filters.
 
 Choose **Theme → Materia UI (FF7)** at the top of the soundboard for the classic Final Fantasy VII menu look from [materia-ui.com](https://materia-ui.com): deep blue gradient windows, beveled silver borders, pixel lettering, cyan labels, and the hand cursor. **Default** restores the existing appearance. The theme is saved in this browser and works with either UI layout. Materia keeps its classic blue palette in both system light and dark modes.
 
+In the Materia theme, a successful library upload plays a short synthesized FF7 victory jingle. It respects **Mute sounds**, stops when you start another preview or change themes, and stays silent for failed uploads. The browser unlocks audio when you submit; browsers that block audio still complete the upload normally.
+
 The bundled Reactor7 font and hand cursor come from [Materia UI](https://github.com/bruceblay/materia-ui); its MIT notice is in `assets/materia/LICENSE`. Theme styles adapt its window colors and border treatment to the existing soundboard controls.
 
 Search matches names and descriptions, ignoring case and accents. Partial matches

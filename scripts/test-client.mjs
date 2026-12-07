@@ -762,6 +762,14 @@ await click('#upload-choose-emoji');await click('#upload-emoji-picker [data-emoj
 uploadDescription.value='A user uploaded clip';
 const beforeUploadSwaps=calls.filter(call=>call.url==='/swap-sound').length;
 holdNextUpload=true;
+const victoryNotes=[];
+window.AudioContext=class {
+ state='running'; currentTime=0; destination={};
+ resume(){return Promise.resolve()}
+ close(){return Promise.resolve()}
+ createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){}},connect(){},disconnect(){}}}
+ createOscillator(){return {frequency:{value:0},connect(){},disconnect(){},start(time){victoryNotes.push(time)},stop(){}}}
+};
 const submitUpload=()=>uploadForm.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
 submitUpload();submitUpload();
 assert.equal(calls.filter(call=>call.url==='/upload-sound').length,1,'duplicate submit should be blocked');
@@ -770,10 +778,12 @@ assert.equal(document.getElementById('save-sound-upload').getAttribute('aria-bus
 const firstUpload=calls.filter(call=>call.url==='/upload-sound')[0];
 assert.equal(firstUpload.headers['X-CSRF-Token'],'test-csrf');assert.equal(firstUpload.body.get('start'),'3');assert.equal(firstUpload.body.get('end'),'7');assert.equal(firstUpload.body.get('volume'),'0.4');assert.equal(firstUpload.body.get('file').name,'My upload.wav');assert.equal(firstUpload.body.get('emoji'),'🦆');assert.equal(firstUpload.body.get('description'),'A user uploaded clip');
 pendingUploadReply({ok:false,text:async()=> 'Temporary upload failure'});await new Promise(setImmediate);
+assert.equal(victoryNotes.length,0,'failed uploads never play the fanfare');
 assert.equal(uploadDialog.hasAttribute('open'),true);assert.equal(document.getElementById('upload-error').textContent,'Temporary upload failure');assert.equal(document.getElementById('sound-upload-fields').disabled,false);
 submitUpload();await new Promise(setImmediate);
 assert.equal(uploadDialog.hasAttribute('open'),false);assert.ok(document.getElementById('upload-status').textContent.includes('My upload added'));assert.equal(uploadAudio.hidden,true);
 assert.equal(calls.filter(call=>call.url==='/swap-sound').length,beforeUploadSwaps,'upload only saves to library');
+assert.ok(victoryNotes.length>0,'successful Materia upload plays the fanfare');
 await click('#open-sound-upload');uploadFile.files=[new File(['not audio'],'document.txt')];uploadFile.dispatchEvent(new window.Event('change'));assert.ok(document.getElementById('upload-error').textContent.includes('MP3, Ogg, or WAV'));assert.equal(document.getElementById('upload-file-step').hidden,false);assert.equal(document.getElementById('upload-next').disabled,true);uploadFile.files=[{name:'large.wav',size:11*1024*1024}];uploadFile.dispatchEvent(new window.Event('change'));
 assert.ok(document.getElementById('upload-error').textContent.includes('under 10 MB'));assert.equal(uploadAudio.hidden,true);
 for (const extension of ['oga','OGA']) {
