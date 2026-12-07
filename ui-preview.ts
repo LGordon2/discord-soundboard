@@ -129,6 +129,18 @@ export const recordRecentSound = (name: string) => {
 };
 
 export const initUIPreview = () => {
+    const theme = document.getElementById('soundboard-theme') as HTMLSelectElement | null;
+    if (theme) {
+        theme.value = read('soundboard-theme') === 'materia' ? 'materia' : 'default';
+        const applyTheme = () => {
+            document.documentElement.classList.toggle('theme-materia', theme.value === 'materia');
+        };
+        applyTheme();
+        theme.addEventListener('change', () => {
+            applyTheme();
+            write('soundboard-theme', theme.value);
+        });
+    }
     const columns = document.getElementById('library-columns') as HTMLSelectElement | null;
     if (columns) {
         const normalize = (value: string) => {

@@ -26,6 +26,15 @@ new Function(document.head.querySelector('script:not([src])').textContent)();
 assert.equal(document.documentElement.classList.contains('ui-preview'),true);
 preferences.delete('soundboard-ui-preview');
 document.documentElement.classList.remove('ui-preview');
+const bootstrap = document.head.querySelector('script:not([src])').textContent;
+for (const [saved, expected] of [['materia', true], ['material', false], ['default', false], ['invalid', false]]) {
+ preferences.set('soundboard-theme', saved);
+ new Function(bootstrap)();
+ assert.equal(document.documentElement.classList.contains('theme-materia'), expected, 'restore only supported theme before first paint');
+}
+preferences.set('soundboard-theme', 'materia');
+new Function(bootstrap)();
+
 window.location={href:'https://discord-soundboard.lewgordon.com/'};
 window.innerWidth=2560;
 const mobileListeners=new Set();
@@ -84,6 +93,18 @@ assert.equal(socket.url,'wss://discord-soundboard.lewgordon.com/ws?format=json&v
 assert.ok(document.getElementById('initial-card-layout'),'keep initial sizing until board data arrives');
 assert.equal(document.querySelectorAll('#playable-sounds .card-placeholder').length,8);
 assert.equal(document.getElementById('storedsounds').getAttribute('aria-busy'),'true');
+const themeSelect=document.getElementById('soundboard-theme');
+assert.equal(themeSelect.value,'materia','restore saved theme in selector');
+assert.equal(document.documentElement.classList.contains('theme-materia'),true);
+themeSelect.value='default';
+themeSelect.dispatchEvent(new window.Event('change'));
+assert.equal(document.documentElement.classList.contains('theme-materia'),false);
+assert.equal(preferences.get('soundboard-theme'),'default');
+themeSelect.value='materia';
+themeSelect.dispatchEvent(new window.Event('change'));
+assert.equal(document.documentElement.classList.contains('theme-materia'),true);
+assert.equal(preferences.get('soundboard-theme'),'materia');
+
 const loadingToggle=document.getElementById('ui-preview-toggle');
 loadingToggle.checked=true;
 loadingToggle.dispatchEvent(new window.Event('change'));
@@ -92,6 +113,7 @@ assert.equal(document.getElementById('library-count').textContent,'Loading sound
 loadingToggle.checked=false;
 loadingToggle.dispatchEvent(new window.Event('change'));
 assert.equal(document.documentElement.classList.contains('ui-preview'),false);
+assert.equal(document.documentElement.classList.contains('theme-materia'),true,'theme is independent of layout');
 socket.onopen();
 socket.onmessage({data:`<div id="playable-sounds"><div id="soundboard-0" class="droppable" data-soundid="123" data-soundname="A &amp; B"><button data-action="send" data-icon="play"></button><button data-action="save" data-icon="save"></button><button data-action="delete" data-icon="minus" data-soundid="123" data-guildid="456"></button><button data-action="send" disabled id="locked"></button><button data-action="preview"></button></div><div id="soundboard-1" class="sound-card droppable" data-soundid="" data-soundname=""><div class="sound-empty">Free</div></div><div id="soundboard-2" class="sound-card droppable" data-soundid="" data-soundname=""><div class="sound-empty">Free</div></div></div><div id="addsoundscript" data-hidden-sounds="[&quot;Live&quot;]" data-has-empty="true"></div><div id="storedsounds"><div class="add-sound-component" draggable="true" data-soundname="Next &amp; Name" data-soundext=".ogg"><div class="sound-header"><h5>Next &amp; Name</h5><button data-action="add" data-icon="plus"></button></div></div><div class="add-sound-component" data-soundname="Funny" data-soundext=".mp3"><div class="sound-header"><h5>Funny</h5><button data-action="add"></button></div></div><div class="add-sound-component hidden" data-soundname="Live" data-soundext=".ogg"><div class="sound-header"><h5>Live</h5><button data-action="add"></button></div></div></div>`});
 assert.ok(document.querySelector('[data-icon="play"] svg'));

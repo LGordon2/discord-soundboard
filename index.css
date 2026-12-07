@@ -526,3 +526,78 @@ html.ui-preview #playable-sounds { margin-top: 0; }
 @media (prefers-color-scheme: dark) {
     #open-sound-upload { color: #7dd3fc; border-color: #38bdf8; }
 }
+
+
+/*! Materia UI styles and assets adapted from https://github.com/bruceblay/materia-ui
+MIT License
+
+Copyright (c) 2026 Bruce Blay
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+@font-face { font-family: "Soundboard Reactor7"; src: url("./assets/materia/Reactor7.woff") format("woff"); font-style: normal; font-weight: 400; font-display: swap; }
+.theme-setting { display: flex; align-items: center; align-self: flex-end; gap: 0.5rem; margin: 0.25rem 0; font-size: 0.875rem; }
+.theme-setting select { max-width: 100%; min-height: 36px; padding: 0.25rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--card); color: var(--text); font: inherit; }
+.theme-setting select:focus-visible { outline: 2px solid #0284c7; outline-offset: 2px; }
+html.theme-materia {
+    color-scheme: dark;
+    --page: #000;
+    --card: #000050;
+    --text: #f0f0f4;
+    --border: #989aa8;
+    --divider: #6462c4;
+    --materia-cyan: #38c8e8;
+    --materia-muted: #c0c0d8;
+    --materia-green: #5ce46c;
+    --materia-yellow: #f0e442;
+    --materia-window: radial-gradient(ellipse 95% 95% at 0 0, #0000b0, transparent 74%), radial-gradient(ellipse 95% 95% at 100% 0, #000080, transparent 74%), radial-gradient(ellipse 95% 95% at 0 100%, #000050, transparent 74%), radial-gradient(ellipse 95% 95% at 100% 100%, #000020, transparent 74%), linear-gradient(135deg, #0000b0, #000020);
+    --materia-bevel: inset 0 0 0 1px #989aa8, inset 0 0 0 2px #44466c, inset 0 0 0 3px #181a48, 0 0 0 1px #7e808a, 0 0 0 2px #101016, 0 3px 10px #000b;
+}
+html.theme-materia body { font-family: "Soundboard Reactor7", monospace; font-size: 26px; line-height: 1.1; text-shadow: 2px 2px #000; }
+html.theme-materia :is(button, input, textarea, select) { font-family: inherit; text-shadow: inherit; }
+html.theme-materia :is(.sound-card, .add-sound-component, .library-tools, dialog, #preview-account-navigation) { border: 2px solid #eceef2; border-radius: 6px; background: var(--materia-window); color: var(--text); box-shadow: var(--materia-bevel); }
+html.theme-materia :is(.sound-title, .library-search-label, .column-setting, .sound-setting, .ui-preview-toggle, .theme-setting, #preview-account-identity, #preview-account-navigation a, #open-keyboard-shortcuts, #account-requests-link, #preview-account-logout, #preview-account-login) { font-size: 24px; line-height: 1.1; font-weight: 400; letter-spacing: 0; }
+html.theme-materia :is(.sound-description, .details-help, #sound-details-name, #library-count, .library-empty, .library-shortcuts, .mobile-preview-help, .clip-view-controls, #clip-status) { font-size: 22px; line-height: 1.1; color: var(--materia-muted); }
+html.theme-materia :is(.library-search-label, .column-setting > span, .theme-setting > span, #sound-upload label, #sound-details label, .board-send-ready, #sound-change-actions a) { color: var(--materia-cyan); }
+html.theme-materia :is(#library-search, #sound-description, #sound-upload input, #sound-upload textarea, .emoji-search, .emoji-picker-filters select, .column-setting select, .theme-setting select) { border: 0; border-bottom: 2px solid var(--divider); border-radius: 0; background: #000030; color: var(--text); font-size: 24px; line-height: 1.1; }
+html.theme-materia input::placeholder { color: var(--materia-muted); opacity: 1; }
+html.theme-materia option { background: #000050; color: var(--text); }
+html.theme-materia :is(button, input, textarea, select, a):focus-visible { outline: 2px solid var(--materia-yellow); outline-offset: 2px; }
+html.theme-materia :is(button:not(:disabled), select, a, summary, .sound-setting, .ui-preview-toggle) { cursor: url("./assets/materia/hand.png") 0 10, pointer; }
+html.theme-materia :is(input, .ui-preview-toggle input) { accent-color: var(--materia-green); }
+html.theme-materia :is(.sound-control, .sound-details-button, .library-preview-button) { color: var(--text); border-radius: 2px; }
+html.theme-materia :is([data-action="send"], [data-action="add"]) { color: var(--materia-green); }
+html.theme-materia :is([data-action="preview"], .favorite-button[aria-pressed="true"]) { color: var(--materia-yellow); }
+html.theme-materia .sound-delete { color: #ff9898; }
+html.theme-materia button:disabled { color: #9292ac; opacity: 0.6; }
+html.theme-materia :is(.sound-control, .sound-details-button, .favorite-button):hover:not(:disabled) { background: #ffffff1a; }
+html.theme-materia :is(.library-filters button, #open-sound-upload, .details-actions button, #choose-sound-emoji, #upload-choose-emoji, .clip-view-controls button) { border: 2px solid #eceef2; border-radius: 6px; background: var(--materia-window); color: var(--text); box-shadow: inset 0 0 0 1px #44466c, 0 0 0 1px #101016; font-size: 24px; font-weight: 400; line-height: 1.1; }
+html.theme-materia .library-filters [aria-pressed="true"] { border-color: var(--materia-cyan); color: var(--materia-cyan); }
+html.theme-materia :is(#save-sound-upload, #save-sound-details) { color: var(--materia-green); }
+html.theme-materia :is(#open-sound-upload, .details-actions button):hover:not(:disabled) { border-color: var(--materia-yellow); }
+html.theme-materia .sound-setting input:checked + .switch-track { background: #187c50; }
+html.theme-materia .sound-setting input:focus-visible + .switch-track { outline-color: var(--materia-yellow); }
+html.theme-materia .add-sound-component.keyboard-selected { outline-color: var(--materia-yellow); }
+html.theme-materia .sound-playing { border-color: var(--materia-green); }
+html.theme-materia .sound-drop-target { border-color: var(--materia-cyan); }
+html.theme-materia .sound-playback-progress { background: #1c1e38; }
+html.theme-materia .sound-playback-progress span { background: linear-gradient(90deg, #20cc7c, #5cecb0, #b8fcf4); }
+html.theme-materia .shortcut-cheatsheet kbd { font-size: 20px; }
+html.theme-materia :is(.shortcut-cheatsheet h2, #sound-upload h2, #sound-details h2) { color: var(--materia-cyan); font-size: 30px; font-weight: 400; }
+html.theme-materia :is(.ui-preview [data-action="preview"], .ui-preview [data-action="send"])::after { font-size: 18px; }

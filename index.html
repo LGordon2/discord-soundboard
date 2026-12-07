@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Browse, preview, and switch sounds on the shared Discord soundboard.">
-    <script>try{if(localStorage.getItem("soundboard-ui-preview")==="true")document.documentElement.classList.add("ui-preview")}catch{}</script>
+    <script>try{if(localStorage.getItem("soundboard-ui-preview")==="true")document.documentElement.classList.add("ui-preview");document.documentElement.classList.toggle("theme-materia",localStorage.getItem("soundboard-theme")==="materia")}catch{}</script>
     <link href="index.css" rel="stylesheet" />
     <title>Discord Soundboard</title>
     <link rel="shortcut icon" href="/headset.png" type="image/x-icon">
@@ -16,6 +16,13 @@
     <div>
         <main id="sounds">
             <div class="preview-topbar">
+                <label class="theme-setting" for="soundboard-theme">
+                    <span>Theme</span>
+                    <select id="soundboard-theme">
+                        <option value="default">Default</option>
+                        <option value="materia">Materia UI (FF7)</option>
+                    </select>
+                </label>
                 <label class="ui-preview-toggle">
                     <input id="ui-preview-toggle" type="checkbox" aria-controls="library-tools">
                     Preview new UI

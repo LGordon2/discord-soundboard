@@ -79,6 +79,10 @@ used sounds, descriptions, and visible Preview/Discord labels. It is off by
 default. The toggle, favorites, and last 24 recent names stay in this browser's
 local storage. Turning preview off restores the existing layout and filters.
 
+Choose **Theme → Materia UI (FF7)** at the top of the soundboard for the classic Final Fantasy VII menu look from [materia-ui.com](https://materia-ui.com): deep blue gradient windows, beveled silver borders, pixel lettering, cyan labels, and the hand cursor. **Default** restores the existing appearance. The theme is saved in this browser and works with either UI layout. Materia keeps its classic blue palette in both system light and dark modes.
+
+The bundled Reactor7 font and hand cursor come from [Materia UI](https://github.com/bruceblay/materia-ui); its MIT notice is in `assets/materia/LICENSE`. Theme styles adapt its window colors and border treatment to the existing soundboard controls.
+
 Search matches names and descriptions, ignoring case and accents. Partial matches
 work directly. Bounded Levenshtein matching permits one edit for words of four to
 six characters, and two for longer words. Short words use literal matching.
