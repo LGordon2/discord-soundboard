@@ -4,11 +4,11 @@ const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char 
 const control = (action: string, icon: string, disabled = false, extra = '') =>
     `<button class="sound-control ${extra}" data-action="${action}" data-icon="${icon}"${disabled ? ' disabled' : ''}></button>`;
 
-type Slot = {slot: number; id?: string; name?: string; canSend?: boolean; canSave?: boolean; canRemove?: boolean; username?: string; avatar?: string; guild?: string};
+type Slot = {slot: number; volume?: number; id?: string; name?: string; canSend?: boolean; canSave?: boolean; canRemove?: boolean; username?: string; avatar?: string; guild?: string};
 const card = (slot: Slot) => {
     if (!Number.isInteger(slot.slot) || slot.slot < 0 || slot.slot > 7) throw Error('Invalid slot');
     const used = Boolean(slot.id && slot.name);
-    const outer = `<div id="soundboard-${slot.slot}" class="sound-card${slot.canRemove || !used ? ' droppable' : ''}" data-soundid="${escape(slot.id)}" data-soundname="${escape(slot.name)}">`;
+    const outer = `<div id="soundboard-${slot.slot}" class="sound-card${slot.canRemove || !used ? ' droppable' : ''}" data-soundid="${escape(slot.id)}" data-soundname="${escape(slot.name)}" data-volume="${typeof slot.volume === 'number' && Number.isFinite(slot.volume) ? Math.max(0, Math.min(1, slot.volume)) : 1}">`;
     if (!used) return `${outer}<div class="sound-empty"><h5>Free</h5></div></div>`;
     // The avatar URL is built from server-owned Discord IDs. Restrict it to the
     // CDN anyway, so future protocol changes cannot introduce arbitrary URLs.

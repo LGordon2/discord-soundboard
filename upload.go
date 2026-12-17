@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,31 @@ const uploadMaxBytes = 10 << 20
 type soundLibrary struct {
 	files   []string
 	uploads storedSoundMap
+}
+
+func sortLibraryFiles(files []string) {
+	sort.Slice(files, func(i, j int) bool { return strings.ToLower(files[i]) < strings.ToLower(files[j]) })
+}
+
+// withStoredSound copies the library with one prepared file added or replaced,
+// so a single new sound does not re-read and re-encode the whole directory.
+func (lib *soundLibrary) withStoredSound(filename string, request CreateSoundboardSoundRequest) *soundLibrary {
+	files := make([]string, 0, len(lib.files)+1)
+	present := false
+	for _, file := range lib.files {
+		present = present || file == filename
+		files = append(files, file)
+	}
+	if !present {
+		files = append(files, filename)
+		sortLibraryFiles(files)
+	}
+	uploads := make(storedSoundMap, len(lib.uploads)+1)
+	for name, cached := range lib.uploads {
+		uploads[name] = cached
+	}
+	uploads[filename] = request
+	return &soundLibrary{files: files, uploads: uploads}
 }
 
 func validUploadName(name string) bool {
@@ -79,8 +105,8 @@ func parseUploadEdit(r *http.Request) (uploadEdit, error) {
 		if err != nil {
 			return edit, fmt.Errorf("choose a valid clip end")
 		}
-		if math.IsNaN(edit.Start) || math.IsNaN(edit.End) || math.IsInf(edit.Start, 0) || math.IsInf(edit.End, 0) || edit.Start < 0 || edit.End <= edit.Start || edit.End-edit.Start > 5.000001 || edit.End > 120 {
-			return edit, fmt.Errorf("select a clip up to five seconds from audio up to two minutes")
+		if math.IsNaN(edit.Start) || math.IsNaN(edit.End) || math.IsInf(edit.Start, 0) || math.IsInf(edit.End, 0) || edit.Start < 0 || edit.End <= edit.Start || edit.End-edit.Start > 5.000001 {
+			return edit, fmt.Errorf("select a clip up to five seconds")
 		}
 		edit.Trim = true
 	}
@@ -138,7 +164,7 @@ func convertUpload(ctx context.Context, input, output string) error {
 func convertUploadEdit(ctx context.Context, input, output string, edit uploadEdit) error {
 	limit := 5.0
 	if edit.Trim {
-		limit = 120
+		limit = math.Inf(1)
 	}
 	duration, err := uploadAudioDuration(ctx, input, limit)
 	if err != nil {

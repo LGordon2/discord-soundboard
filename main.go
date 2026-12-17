@@ -32,9 +32,10 @@ type UserData struct {
 }
 
 type SoundData struct {
-	SoundID   string `json:"sound_id"`
-	Name      string `json:"name"`
-	UserID    string `json:"user_id"`
+	SoundID   string   `json:"sound_id"`
+	Volume    *float64 `json:"volume"`
+	Name      string   `json:"name"`
+	UserID    string   `json:"user_id"`
 	User      UserData
 	EmojiID   *string `json:"emoji_id"`
 	EmojiName *string `json:"emoji_name"`
@@ -65,6 +66,7 @@ type DiscordMessage struct {
 }
 
 type SoundboardSound struct {
+	Volume float64
 	Name   string
 	ID     string
 	UserID string
@@ -183,6 +185,9 @@ func main() {
 	if metadataErr != nil {
 		log.Fatalf("loading sound metadata: %v", metadataErr)
 	}
+	if err := metadata.backfillCreationTimes(soundsDir, "sounds"); err != nil {
+		log.Fatalf("saving sound creation times: %v", err)
+	}
 	discordClient.metadata = metadata
 	analytics, err := newLocalAnalytics(database)
 	if err != nil {
@@ -265,11 +270,11 @@ func main() {
 	}, publishMetadata))
 
 	soundUpdates := make(chan []SoundboardSoundWithOrdinal, 100)
-	clients := make(map[*websocket.Conn]chan []byte)
+	clients := make(map[*websocket.Conn]chan *outboundFrame)
 	boardEvent := func(newSounds []SoundboardSoundWithOrdinal, wholeBoard bool) liveEvent {
 		event := liveEvent{Type: "board", Full: wholeBoard}
 		for _, sound := range newSounds {
-			slot := liveSlot{Slot: sound.ordinal, ID: sound.ID, Name: sound.Name, CanRemove: true}
+			slot := liveSlot{Slot: sound.ordinal, ID: sound.ID, Name: sound.Name, Volume: sound.Volume, CanRemove: true}
 			if sound.ID != "" {
 				userInfoMu.RLock()
 				user := userInfoCache[sound.UserID]
@@ -335,9 +340,11 @@ func main() {
 	}
 	uploadLogin := &uploadAuth{db: database, clientID: oauthID, clientSecret: oauthSecret, redirectURI: redirectURI, allowlistFile: allowlistFile, allowedIDs: os.Getenv("UPLOAD_ALLOWED_USER_IDS"), client: &http.Client{Timeout: 15 * time.Second}, tokenURL: "https://discord.com/api/oauth2/token", userURL: "https://discord.com/api/v10/users/@me", authorizeURL: "https://discord.com/oauth2/authorize", now: time.Now}
 	uploadLogin.register(http.DefaultServeMux)
+	requestRoutes := &requestsHandler{auth: uploadLogin, directory: soundsDir}
+	http.Handle("/requests", requestRoutes)
 	http.Handle("/analytics", &analyticsPageHandler{auth: uploadLogin, analytics: analytics})
 	http.Handle("/analytics/data", analyticsDataHandler(uploadLogin, analyticsRoutes))
-	http.Handle("/admin", &adminHandler{auth: uploadLogin, directory: soundsDir, metadata: metadata, commitMu: &libraryMu, publish: func(oldName, newName string) {
+	adminRoutes := &adminHandler{auth: uploadLogin, directory: soundsDir, metadata: metadata, commitMu: &libraryMu, volumeChanged: publishMetadata, publish: func(oldName, newName string) {
 		old := library.Load()
 		files := make([]string, 0, len(old.files))
 		uploads := make(map[string]CreateSoundboardSoundRequest, len(old.uploads))
@@ -371,18 +378,12 @@ func main() {
 		frame := updateStoredSounds(current)
 		frame.Write(liveFrame(liveEvent{Type: "metadata"}))
 		msgUpdates <- frame.Bytes()
-	}})
+	}}
+	http.Handle("/admin", adminRoutes)
+	requestRoutes.admin = adminRoutes
 
 	http.Handle("/upload-sound", &soundUploadHandler{directory: soundsDir, authorize: uploadLogin.authorize, metadata: metadata, commitMu: &libraryMu, running: make(chan struct{}, 1), convert: convertUploadEdit, publish: func(filename string, request CreateSoundboardSoundRequest) {
-		old := library.Load()
-		files := append(append([]string{}, old.files...), filename)
-		sort.Slice(files, func(i, j int) bool { return strings.ToLower(files[i]) < strings.ToLower(files[j]) })
-		uploads := make(map[string]CreateSoundboardSoundRequest, len(old.uploads)+1)
-		for name, cached := range old.uploads {
-			uploads[name] = cached
-		}
-		uploads[filename] = request
-		library.Store(&soundLibrary{files: files, uploads: uploads})
+		library.Store(library.Load().withStoredSound(filename, request))
 		soundsMu.RLock()
 		current := make([]SoundboardSoundWithOrdinal, 0, len(sounds))
 		for slot, sound := range sounds {
@@ -404,10 +405,11 @@ func main() {
 	}()
 	go func() {
 		for msgUpdate := range msgUpdates {
+			frame := newOutboundFrame(msgUpdate)
 			mu.RLock()
 			for _, c := range clients {
 				select {
-				case c <- msgUpdate:
+				case c <- frame:
 					// message sent successfully
 				default:
 					// channel full, drop message
@@ -432,9 +434,10 @@ func main() {
 
 		playSoundPayload := liveFrame(liveEvent{Type: "played", SoundID: soundID})
 		mu.RLock()
+		playFrame := newOutboundFrame(playSoundPayload)
 		for _, clientChan := range clients {
 			select {
-			case clientChan <- playSoundPayload:
+			case clientChan <- playFrame:
 			default:
 				// client is slow, skip this update
 			}
@@ -467,6 +470,9 @@ func main() {
 			fmt.Fprintf(os.Stderr, "[error] saving file, could not read response body: %v\n", err)
 			return err
 		}
+		if len(data) == 0 {
+			return fmt.Errorf("downloading sound: empty body")
+		}
 
 		libraryMu.Lock()
 		defer libraryMu.Unlock()
@@ -477,6 +483,10 @@ func main() {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[error] saving file, could not write to disk: %v\n", err)
 			return err
+		}
+		if err := metadata.recordCreationTime(soundName, time.Now()); err != nil {
+			os.Remove(path.Join(soundsDir, soundName+"."+extension))
+			return fmt.Errorf("saving sound creation time: %w", err)
 		}
 
 		soundboardSound := SoundboardSoundWithOrdinal{}
@@ -496,15 +506,19 @@ func main() {
 		}
 		soundsMu.RUnlock()
 
-		if newStoredSounds, newStoredSoundMap, err := fetchStoredSounds(); err == nil {
-			library.Store(&soundLibrary{files: newStoredSounds, uploads: newStoredSoundMap})
-			if soundboardSound != (SoundboardSoundWithOrdinal{}) {
-				soundUpdates <- []SoundboardSoundWithOrdinal{
-					soundboardSound,
-				}
-			}
-			msgUpdates <- updateStoredSounds(soundsWithOrdinal).Bytes()
+		// Add only the saved file; re-reading the directory re-encoded every sound.
+		mimeType := "audio/ogg"
+		if extension == "mp3" {
+			mimeType = "audio/mpeg"
 		}
+		library.Store(library.Load().withStoredSound(soundName+"."+extension, prepareSoundboardSound(soundName, mimeType, data)))
+		if soundboardSound != (SoundboardSoundWithOrdinal{}) {
+			soundUpdates <- []SoundboardSoundWithOrdinal{
+				soundboardSound,
+			}
+		}
+		msgUpdates <- updateStoredSounds(soundsWithOrdinal).Bytes()
+		publishMetadata()
 
 		return nil
 	}
@@ -532,9 +546,8 @@ func main() {
 		}
 		defer c.Close()
 		c.SetCompressionLevel(flate.BestSpeed)
-		jsonProtocol := r.URL.Query().Get("format") == "json"
-		compactProtocol := jsonProtocol && r.URL.Query().Get("v") == "2"
-		soundChan := make(chan []byte, 100)
+		protocol := requestedLiveProtocol(r.URL.Query().Get("format"), r.URL.Query().Get("v"))
+		soundChan := make(chan *outboundFrame, 100)
 		soundsWithOrdinal := make([]SoundboardSoundWithOrdinal, 0)
 		soundsMu.RLock()
 		for i, sound := range sounds {
@@ -563,13 +576,10 @@ func main() {
 						return
 					}
 					c.SetWriteDeadline(time.Now().Add(10 * time.Second))
-					payload := sound
-					if !jsonProtocol {
-						payload = legacyLiveFrame(sound)
-					} else if compactProtocol {
-						payload = compactLiveFrame(sound)
+					var message *websocket.PreparedMessage
+					if message, err = sound.message(protocol); err == nil {
+						err = c.WritePreparedMessage(message)
 					}
-					err = c.WriteMessage(websocket.TextMessage, payload)
 				}
 
 				if err != nil {
@@ -582,7 +592,7 @@ func main() {
 		initial := updateStoredSounds(soundsWithOrdinal)
 		initialSwitches := sharedSwitches.Frame()
 		initial.Write(initialSwitches)
-		soundChan <- initial.Bytes()
+		soundChan <- newOutboundFrame(initial.Bytes())
 
 		mu.Lock()
 		clients[c] = soundChan
@@ -590,7 +600,7 @@ func main() {
 		mu.Unlock()
 		// Repair any switch-state change between the initial snapshot and registration.
 		if current := sharedSwitches.Frame(); !bytes.Equal(current, initialSwitches) {
-			soundChan <- current
+			soundChan <- newOutboundFrame(current)
 		}
 
 		msgUpdates <- liveFrame(liveEvent{Type: "viewers", Count: clientCount})
@@ -906,7 +916,11 @@ func main() {
 						userInfoCache[sound.UserID] = old
 						userInfoMu.Unlock()
 					}
-					incoming = append(incoming, SoundboardSound{Name: sound.Name, ID: sound.SoundID, UserID: sound.UserID, Avatar: sound.User.Avatar})
+					volume := 1.0
+					if sound.Volume != nil {
+						volume = *sound.Volume
+					}
+					incoming = append(incoming, SoundboardSound{Name: sound.Name, ID: sound.SoundID, UserID: sound.UserID, Avatar: sound.User.Avatar, Volume: volume})
 				}
 				soundsMu.Lock()
 				newSounds, newUpdates := reconcileSounds(sounds, incoming)

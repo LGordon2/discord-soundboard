@@ -353,3 +353,45 @@ func TestEmojiOverrideSchemaUpgradePreservesMetadata(t *testing.T) {
 		t.Fatal("new override did not persist")
 	}
 }
+
+func TestBoardVolumeInMetadataAndDiscordUpload(t *testing.T) {
+	store, err := newSoundMetadataStore(testDatabase(t, filepath.Join(t.TempDir(), "volumes.sqlite3")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	cached := prepareSoundboardSound("Volume test", "audio/ogg", []byte("audio"))
+	var lastETag string
+	for _, volume := range []float64{.3, 0, 1} {
+		if err := store.saveBoardVolume("Volume test", volume); err != nil {
+			t.Fatal(err)
+		}
+		data, etag := store.representation()
+		var metadata map[string]SoundMetadata
+		if err := json.Unmarshal(data, &metadata); err != nil {
+			t.Fatal(err)
+		}
+		entry := metadata["Volume test"]
+		if entry.BoardVolume == nil || *entry.BoardVolume != volume || etag == lastETag {
+			t.Fatal("volume metadata not invalidated", string(data), etag)
+		}
+		lastETag = etag
+		client := testDiscordClient(t, func(r *http.Request) (*http.Response, error) {
+			var request CreateSoundboardSoundRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Fatal(err)
+			}
+			if request.Volume != volume {
+				t.Fatalf("Discord received volume %g, want %g", request.Volume, volume)
+			}
+			return &http.Response{StatusCode: 201, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"sound_id":"volume-test"}`))}, nil
+		})
+		client.metadata = store
+		if _, err := client.createSoundboardSound(guildID, cached); err != nil {
+			t.Fatal(err)
+		}
+		if cached.Volume != 1 {
+			t.Fatal("cached audio request mutated")
+		}
+	}
+}

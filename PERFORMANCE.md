@@ -193,3 +193,22 @@ so early failures cannot deadlock before the writer goroutine starts. Receivers
 also stop cleanly when cancellation occurs while their delivery channel is full.
 The Gateway writer now uses local error variables instead of sharing one with
 the connection setup path.
+
+## Incremental saves and shared broadcast frames
+
+`/save-sound` previously re-read and base64-encoded the whole `sounds/` directory
+after writing one file, while holding the library lock (blocking uploads and
+admin changes). It now adds only the downloaded file, as uploads already did.
+Broadcasts previously re-ran the protocol conversion and permessage-deflate for
+every connected viewer. Each message is now wrapped once in a shared frame whose
+conversion runs once per protocol and whose `websocket.PreparedMessage` caches
+the compressed bytes.
+
+`go test -run '^$' -bench 'LibraryAddSound|BroadcastSnapshot' -benchmem .` on this
+Raspberry Pi (421-file library; 600-file snapshot to compressed clients):
+
+| Operation | Before | After |
+|---|---|---|
+| Add one sound to library | 143 ms, 82.8 MB alloc | 0.39 ms, 0.24 MB |
+| Snapshot to 1 viewer | 4.0 ms | 4.1 ms |
+| Snapshot to 10 viewers | 38.7 ms, 2.8 MB alloc | 4.6 ms, 0.36 MB |

@@ -193,3 +193,109 @@ func TestAdminOAuthReturn(t *testing.T) {
 		t.Fatalf("admin login redirect: %d %s", result.Code, result.Header().Get("Location"))
 	}
 }
+
+func TestAdminBoardVolume(t *testing.T) {
+	h, cookie, csrf, _ := testAdmin(t)
+	writeAdminSound(t, h, "Volume test.mp3")
+	post := func(value, token string, signed bool) *httptest.ResponseRecorder {
+		form := url.Values{"csrf": {token}, "action": {"volume"}, "name": {"Volume test"}, "volume": {value}}
+		r := httptest.NewRequest("POST", "/admin", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if signed {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := post("35", csrf, false); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if w := post("35", "bad", true); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	for _, value := range []string{"-1", "101", "NaN", "Inf", "", "1.5"} {
+		if w := post(value, csrf, true); w.Code != 400 {
+			t.Fatal(value, w.Code)
+		}
+	}
+	for _, value := range []string{"0", "100", "35"} {
+		if w := post(value, csrf, true); w.Code != 303 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	request := h.metadata.ApplyEmoji(CreateSoundboardSoundRequest{Name: "Volume test", Volume: 1})
+	if request.Volume != .35 {
+		t.Fatal("volume not applied to Discord creation", request.Volume)
+	}
+	restarted, err := newSoundMetadataStore(h.auth.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	if restarted.BoardVolume("Volume test") != .35 {
+		t.Fatal("volume not persisted")
+	}
+	if restarted.BoardVolume("Unconfigured") != 1 {
+		t.Fatal("wrong default volume")
+	}
+	if w := adminRequest(h, cookie, csrf, "rename", "Volume test", "Renamed volume"); w.Code != 303 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if h.metadata.ApplyEmoji(CreateSoundboardSoundRequest{Name: "Renamed volume", Volume: 1}).Volume != .35 {
+		t.Fatal("rename lost volume")
+	}
+	if w := adminRequest(h, cookie, csrf, "delete", "Renamed volume", ""); w.Code != 303 {
+		t.Fatal(w.Code)
+	}
+	if h.metadata.BoardVolume("Renamed volume") != 1 {
+		t.Fatal("deleted volume retained")
+	}
+	var count int
+	if err := h.auth.db.QueryRow("SELECT COUNT(*) FROM sound_volumes").Scan(&count); err != nil || count != 0 {
+		t.Fatal(count, err)
+	}
+}
+
+func TestAdminVolumeAutosave(t *testing.T) {
+	h, cookie, csrf, _ := testAdmin(t)
+	writeAdminSound(t, h, "Autosave.mp3")
+	form := url.Values{"csrf": {csrf}, "action": {"volume"}, "name": {"Autosave"}, "volume": {"42"}}
+	r := httptest.NewRequest("POST", "/admin", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Accept", "application/json")
+	r.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent || w.Header().Get("Location") != "" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if h.metadata.BoardVolume("Autosave") != .42 {
+		t.Fatal("autosave did not persist volume")
+	}
+}
+
+func TestAdminRenameAutosave(t *testing.T) {
+	h, cookie, csrf, _ := testAdmin(t)
+	writeAdminSound(t, h, "Original.mp3")
+	writeAdminSound(t, h, "Existing.mp3")
+	post := func(name, newName string) *httptest.ResponseRecorder {
+		form := url.Values{"csrf": {csrf}, "action": {"rename"}, "name": {name}, "newName": {newName}}
+		r := httptest.NewRequest("POST", "/admin", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Accept", "application/json")
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := post("Original", "Existing"); w.Code != 409 || !strings.Contains(w.Body.String(), "already exists") || strings.Contains(w.Body.String(), "<!doctype") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := post("Original", "Renamed"); w.Code != 204 || w.Header().Get("Location") != "" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if _, ok := librarySoundName(h.directory, "Renamed.mp3"); !ok {
+		t.Fatal("rename not saved")
+	}
+}

@@ -114,7 +114,7 @@ export const createUploadEditor = (audio: HTMLAudioElement, changed: (valid: boo
     audio.addEventListener('loadedmetadata', () => {
         if (!file) return;
         const seconds=audio.duration;
-        if (!Number.isFinite(seconds)||seconds<=0||seconds>120) {duration=0;status.textContent='Choose audio no longer than two minutes.';changed(false);return;}
+        if (!Number.isFinite(seconds)||seconds<=0) {duration=0;status.textContent='Choose audio with a valid, finite duration.';changed(false);return;}
         duration=Math.floor(seconds*100)/100||seconds;end.min=String(Math.min(.01,duration));start.max=String(Math.max(0,duration-.01));end.max=String(duration);
         start.value='0';end.value=String(Math.min(5,duration));start.disabled=false;end.disabled=false;
         update();void waveform(file,generation);

@@ -20,21 +20,35 @@ document.head.append(initialLayout);
 const preferences=new Map([['soundboard-search',' '],['soundboard-filter','all']]);
 window.localStorage={getItem:key=>preferences.get(key)??null,setItem:(key,value)=>preferences.set(key,value)};
 globalThis.localStorage=window.localStorage;
-// The actual head bootstrap restores the persisted layout before CSS paints.
-preferences.set('soundboard-ui-preview','true');
-new Function(document.head.querySelector('script:not([src])').textContent)();
-assert.equal(document.documentElement.classList.contains('ui-preview'),true);
-preferences.delete('soundboard-ui-preview');
-document.documentElement.classList.remove('ui-preview');
+// The first-paint layout defaults to the new UI, including existing preview users.
 const bootstrap = document.head.querySelector('script:not([src])').textContent;
-for (const [saved, expected] of [['materia', true], ['material', false], ['default', false], ['invalid', false]]) {
+for (const previous of [null, 'false', 'true']) {
+ if (previous === null) preferences.delete('soundboard-ui-preview');
+ else preferences.set('soundboard-ui-preview', previous);
+ preferences.delete('soundboard-ui-legacy');
+ new Function(bootstrap)();
+ assert.equal(document.documentElement.classList.contains('ui-preview'), true);
+}
+preferences.set('soundboard-ui-legacy','true');
+new Function(bootstrap)();
+assert.equal(document.documentElement.classList.contains('ui-preview'), false);
+preferences.set('soundboard-ui-legacy','false');
+new Function(bootstrap)();
+assert.equal(document.documentElement.classList.contains('ui-preview'), true);
+for (const [saved, expected] of [['materia', true], ['evangelion', false], ['material', false], ['default', false], ['invalid', false]]) {
  preferences.set('soundboard-theme', saved);
  new Function(bootstrap)();
  assert.equal(document.documentElement.classList.contains('theme-materia'), expected, 'restore only supported theme before first paint');
+ assert.equal(document.documentElement.classList.contains('theme-evangelion'), saved === 'evangelion', 'restore Evangelion before first paint');
 }
 preferences.set('soundboard-theme', 'materia');
 new Function(bootstrap)();
-
+const workingStorage = globalThis.localStorage;
+globalThis.localStorage = {getItem(){throw Error('storage blocked')}};
+new Function(bootstrap)();
+assert.equal(document.documentElement.classList.contains('ui-preview'), true);
+globalThis.localStorage = workingStorage;
+preferences.delete('soundboard-ui-legacy');
 window.location={href:'https://discord-soundboard.lewgordon.com/'};
 window.innerWidth=2560;
 const mobileListeners=new Set();
@@ -61,7 +75,7 @@ let holdNextUpload=false;
 let pendingUploadReply;
 let failNextLogout=false;
 let uploadAccount={configured:true,canUpload:true,csrf:'test-csrf',user:{id:'12345',username:'tester',avatar:'abc123'}};
-let savedMetadata={Funny:{description:'From a TV cartoon',emoji_name:'😂'},'Next & Name':{description:'A classic quote',emoji_id:'12345'}};
+let savedMetadata={Funny:{description:'From a TV cartoon',emoji_name:'😂',created_at:'2024-08-10T20:00:00Z',created_at_estimated:true},'Next & Name':{description:'A classic quote',emoji_id:'12345',created_at:'2026-11-02T20:00:00Z'}};
 const details=document.getElementById('sound-details');
 details.showModal=()=>details.setAttribute('open','');
 details.close=()=>details.removeAttribute('open');
@@ -93,6 +107,8 @@ assert.equal(socket.url,'wss://discord-soundboard.lewgordon.com/ws?format=json&v
 assert.ok(document.getElementById('initial-card-layout'),'keep initial sizing until board data arrives');
 assert.equal(document.querySelectorAll('#playable-sounds .card-placeholder').length,8);
 assert.equal(document.getElementById('storedsounds').getAttribute('aria-busy'),'true');
+const loadingToggle=document.getElementById('ui-preview-toggle');
+assert.equal(loadingToggle.checked,false,'new UI is the default');
 const themeSelect=document.getElementById('soundboard-theme');
 assert.equal(themeSelect.value,'materia','restore saved theme in selector');
 assert.equal(document.documentElement.classList.contains('theme-materia'),true);
@@ -104,16 +120,24 @@ themeSelect.value='materia';
 themeSelect.dispatchEvent(new window.Event('change'));
 assert.equal(document.documentElement.classList.contains('theme-materia'),true);
 assert.equal(preferences.get('soundboard-theme'),'materia');
+for (const name of ['evangelion', 'default', 'materia']) {
+ themeSelect.value=name;
+ themeSelect.dispatchEvent(new window.Event('change'));
+ assert.equal(document.documentElement.classList.contains('theme-evangelion'),name==='evangelion');
+ assert.equal(document.documentElement.classList.contains('theme-materia'),name==='materia','theme switches remove the previous theme');
+ assert.equal(preferences.get('soundboard-theme'),name);
+}
 
-const loadingToggle=document.getElementById('ui-preview-toggle');
-loadingToggle.checked=true;
+assert.equal(document.body.classList.contains('ui-preview'),true);
+loadingToggle.checked=false;
 loadingToggle.dispatchEvent(new window.Event('change'));
 assert.equal(document.getElementById('library-empty').hidden,true,'do not flash an empty library while loading');
 assert.equal(document.getElementById('library-count').textContent,'Loading sounds…');
-loadingToggle.checked=false;
+loadingToggle.checked=true;
 loadingToggle.dispatchEvent(new window.Event('change'));
 assert.equal(document.documentElement.classList.contains('ui-preview'),false);
-assert.equal(document.documentElement.classList.contains('theme-materia'),true,'theme is independent of layout');
+assert.equal(preferences.get('soundboard-ui-legacy'),'true');
+assert.equal(document.documentElement.classList.contains('theme-materia'),true,'theme is independent of legacy layout');
 socket.onopen();
 socket.onmessage({data:`<div id="playable-sounds"><div id="soundboard-0" class="droppable" data-soundid="123" data-soundname="A &amp; B"><button data-action="send" data-icon="play"></button><button data-action="save" data-icon="save"></button><button data-action="delete" data-icon="minus" data-soundid="123" data-guildid="456"></button><button data-action="send" disabled id="locked"></button><button data-action="preview"></button></div><div id="soundboard-1" class="sound-card droppable" data-soundid="" data-soundname=""><div class="sound-empty">Free</div></div><div id="soundboard-2" class="sound-card droppable" data-soundid="" data-soundname=""><div class="sound-empty">Free</div></div></div><div id="addsoundscript" data-hidden-sounds="[&quot;Live&quot;]" data-has-empty="true"></div><div id="storedsounds"><div class="add-sound-component" draggable="true" data-soundname="Next &amp; Name" data-soundext=".ogg"><div class="sound-header"><h5>Next &amp; Name</h5><button data-action="add" data-icon="plus"></button></div></div><div class="add-sound-component" data-soundname="Funny" data-soundext=".mp3"><div class="sound-header"><h5>Funny</h5><button data-action="add"></button></div></div><div class="add-sound-component hidden" data-soundname="Live" data-soundext=".ogg"><div class="sound-header"><h5>Live</h5><button data-action="add"></button></div></div></div>`});
 assert.ok(document.querySelector('[data-icon="play"] svg'));
@@ -141,8 +165,10 @@ assert.equal(document.querySelector('#soundboard-1 .switch-overlay'),null);
 assert.equal(document.querySelector('[data-action="add"]').hasAttribute('aria-busy'),false);
 // Another client freeing the slot updates capacity through the normal config fragment.
 socket.onmessage({data:'<div id="soundboard-1" class="sound-card droppable" data-soundid="" data-soundname=""><div class="sound-empty">Free</div></div><div id="soundboard-2" class="sound-card droppable" data-soundid="" data-soundname=""><div class="sound-empty">Free</div></div><div id="addsoundscript" data-hidden-sounds="[&quot;Live&quot;]" data-has-empty="true"></div>'});
+document.getElementById('soundboard-0').setAttribute('data-volume','0.3');
 await click('[data-action="preview"]');
 const preview=audios.at(-1);
+assert.equal(preview.volume,0.3,'board preview uses Discord volume');
 preview.duration=4;preview.currentTime=1;
 preview.emit('canplaythrough');
 preview.emit('playing');preview.emit('timeupdate');
@@ -189,13 +215,13 @@ const cssAsset=html.match(/href="\/assets\/([^\"]+\.css)"/)[1];
 const css=fs.readFileSync(join(dist, 'assets', cssAsset),'utf8');
 assert.match(css,/animation:switch-spin .8s linear infinite/);
 assert.doesNotMatch(css,/animation:none/);
-// Preview is opt-in and can be turned off without disturbing the shared board.
+// The old UI can be selected without disturbing the shared board.
 const libraryMarkup=document.getElementById('storedsounds').outerHTML;
 const previewToggle=document.getElementById('ui-preview-toggle');
-assert.equal(previewToggle.checked,false);
+assert.equal(previewToggle.checked,true);
 assert.equal(document.getElementById('library-tools').hidden,true);
 assert.equal(document.querySelector('[data-favorite]'),null);
-previewToggle.checked=true;
+previewToggle.checked=false;
 previewToggle.dispatchEvent(new window.Event('change'));
 assert.equal(document.body.classList.contains('ui-preview'),true);
 assert.equal(document.getElementById('library-tools').hidden,false);
@@ -207,7 +233,7 @@ assert.equal(document.querySelectorAll('[data-favorite]').length,3);
 assert.equal(document.querySelector('[data-soundname="Funny"] .sound-description').textContent,'From a TV cartoon');
 assert.equal(document.querySelector('[data-soundname="Funny"] .sound-emoji').textContent,'😂');
 assert.match(document.querySelector('#storedsounds [data-soundname="Next & Name"] .sound-emoji img').src,/emojis\/12345/);
-assert.equal(preferences.get('soundboard-ui-preview'),'true');
+assert.equal(preferences.get('soundboard-ui-legacy'),'false');
 await click('[data-favorite]');
 assert.deepEqual(JSON.parse(preferences.get('soundboard-favorites')),['Next & Name.ogg']);
 await click('[data-library-filter="favorites"]');
@@ -234,8 +260,8 @@ shortcut('/',search);shortcut('/',document.body,{ctrlKey:true});shortcut('/',doc
 assert.equal(searchFocus,1,'typing, modified keys and composition keep focus');
 const shortcutDialog=document.createElement('dialog');shortcutDialog.setAttribute('open','');document.body.append(shortcutDialog);
 shortcut('/');assert.equal(searchFocus,1,'open dialogs keep focus');shortcutDialog.remove();
-previewToggle.checked=false;previewToggle.dispatchEvent(new window.Event('change'));shortcut('/');assert.equal(searchFocus,1);
-previewToggle.checked=true;previewToggle.dispatchEvent(new window.Event('change'));
+previewToggle.checked=true;previewToggle.dispatchEvent(new window.Event('change'));shortcut('/');assert.equal(searchFocus,1);
+previewToggle.checked=false;previewToggle.dispatchEvent(new window.Event('change'));
 
 let keyboardSlotClicks=0;
 const keyboardSlot=document.createElement('button');keyboardSlot.setAttribute('data-action','preview');document.getElementById('soundboard-0').append(keyboardSlot);
@@ -322,6 +348,16 @@ assert.deepEqual(JSON.parse(preferences.get('soundboard-recent')),['Next & Name'
 await click('[data-library-filter="all"]');
 await click('[data-edit-description="Funny"]');
 assert.equal(details.hasAttribute('open'),true);
+assert.equal(document.getElementById('sound-created').hidden,false);
+assert.equal(document.getElementById('sound-created').textContent,`Uploaded around ${new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short'}).format(new Date(savedMetadata.Funny.created_at))}`);
+await click('#close-sound-details');
+await click('[data-edit-description="Next & Name"]');
+assert.equal(document.getElementById('sound-created').textContent,`Uploaded ${new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric'}).format(new Date(savedMetadata['Next & Name'].created_at))}`);
+await click('#close-sound-details');
+await click('[data-edit-description="Funny"]');
+assert.equal(document.getElementById('sound-change-actions').hidden,false);
+assert.equal(document.getElementById('request-sound-rename').getAttribute('href'),'/requests?change=rename&sound=Funny#change-request');
+assert.equal(document.getElementById('request-sound-delete').getAttribute('href'),'/requests?change=delete&sound=Funny#change-request');
 const description=document.getElementById('sound-description');
 assert.equal(description.value,'From a TV cartoon');
 description.value='A film quote <script>not executable</script>';
@@ -349,7 +385,7 @@ assert.equal(document.querySelector('[data-soundname="Funny"] .sound-description
 socket.onmessage({data:'<div id="addsoundscript" data-hidden-sounds="[&quot;Live&quot;]" data-has-empty="false"></div>'});
 assert.equal(document.querySelector('[data-action="add"]').disabled,true);
 assert.equal(Boolean(document.querySelector('[data-favorite]').disabled),false);
-previewToggle.checked=false;
+previewToggle.checked=true;
 previewToggle.dispatchEvent(new window.Event('change'));
 assert.equal(document.getElementById('library-tools').hidden,true);
 assert.equal(document.querySelector('[data-favorite]'),null);
@@ -408,7 +444,7 @@ assert.match(html,/<meta name="description"/);
 assert.match(css,/\[hidden\][^{]*\{display:none!important\}/);
 assert.match(css,/prefers-color-scheme:dark/);
 assert.match(css,/#playable-sounds,#storedsounds\{display:grid;grid-template-columns:repeat\(auto-fill,minmax\(min\(100%,15rem\),1fr\)\);gap:1rem;width:min\(80rem,calc\(100% - 2rem\)\)/);
-console.log('PASS: production controls and analytics; opt-in preview, search, favorites, recent filter, disabling preview, capacity permissions, description subtext, fuzzy search, aligned SVG icons, and plain minified CSS');
+console.log('PASS: production controls and analytics; default new UI, search, favorites, recent filter, disabling preview, capacity permissions, description subtext, fuzzy search, aligned SVG icons, and plain minified CSS');
 
 // Exercise the negotiated JSON protocol through the production socket handler.
 const wire = event => socket.onmessage({data:JSON.stringify(event)+'\n'});
@@ -490,7 +526,7 @@ console.log('PASS: tuple library snapshots, escaping, Unicode, format variants, 
 mobileMedia.matches=true;
 for(const update of mobileListeners) update();
 const mobileToggle=document.getElementById('ui-preview-toggle');
-mobileToggle.checked=true;mobileToggle.dispatchEvent(new window.Event('change'));
+mobileToggle.checked=false;mobileToggle.dispatchEvent(new window.Event('change'));
 wire({type:'board',full:true,slots:[{slot:0,id:'mobile-old',name:'Old mobile sound',canRemove:true},{slot:1,id:'foreign',name:'Someone else',canRemove:false},{slot:2,canRemove:true}],hidden:[],hasEmpty:true,library:[['Mobile & <name>','.ogg'],['Other choice','.mp3']]});
 const chooseFirst=()=>click('#storedsounds [data-choose-slot]');
 let mobileCalls=calls.filter(call=>call.url==='/swap-sound').length;
@@ -529,7 +565,7 @@ assert.equal(calls.filter(call=>call.url==='/swap-sound').length,++mobileCalls);
 assert.equal(document.querySelector('#playable-sounds .slot-unavailable'),null,'choosing a slot restores the board');
 wire({type:'board',slots:[{slot:2,id:'mobile-free-done',name:'Other choice',canRemove:true}],hidden:['Other choice'],hasEmpty:false});
 await chooseFirst();
-mobileToggle.checked=false;mobileToggle.dispatchEvent(new window.Event('change'));
+mobileToggle.checked=true;mobileToggle.dispatchEvent(new window.Event('change'));
 assert.equal(document.body.classList.contains('mobile-preview'),false);
 assert.equal(document.querySelector('#playable-sounds .slot-unavailable'),null);
 assert.equal(document.querySelector('.slot-pick'),null);
@@ -537,7 +573,7 @@ assert.equal(document.getElementById('mobile-slot-picker').hidden,true);
 await chooseFirst();
 assert.equal(document.getElementById('mobile-slot-picker').hidden,true,'preview opt-out disables chooser');
 assert.equal(calls.filter(call=>call.url==='/swap-sound').length,mobileCalls);
-mobileToggle.checked=true;mobileToggle.dispatchEvent(new window.Event('change'));
+mobileToggle.checked=false;mobileToggle.dispatchEvent(new window.Event('change'));
 await chooseFirst();
 mobileMedia.matches=false;for(const update of mobileListeners)update();
 assert.equal(document.querySelector('.slot-pick'),null,'leaving mobile layout cancels selection');
@@ -545,6 +581,8 @@ assert.equal(document.body.classList.contains('mobile-preview'),false);
 assert.equal(document.querySelector('#playable-sounds .slot-unavailable'),null);
 console.log('PASS: mobile preview selection, cancellation, permissions, reservations, live replacements, free slots, and opt-out');
 
+savedMetadata['Local & \"quote\"']={description:'',board_volume:0.3};
+wire({type:'metadata'});await new Promise(setImmediate);
 const beforeLibraryAudio=audios.length;
 wire({type:'board',slots:[],hasEmpty:true,library:[['Local & "quote"','.ogg'],['Local MP3','.mp3']]});
 assert.equal(audios.length,beforeLibraryAudio,'rendering a library must not fetch audio');
@@ -561,6 +599,7 @@ const initialLocalPlays=calls.filter(call=>call.url==='/analytics/play').length;
 await tapButton(previewButtons()[0]);
 const localOgg=audios.at(-1);
 assert.equal(localOgg.src,'/library-audio?file=Local+%26+%22quote%22.ogg');
+assert.equal(localOgg.volume,0.3,'library preview uses saved board volume');
 assert.equal(localOgg.paused,false);
 localOgg.duration=4;localOgg.currentTime=2;localOgg.emit('timeupdate');
 assert.equal(previewButtons()[0].closest('.add-sound-component').querySelector('.sound-playback-progress span').style.transform,'scaleX(0.5)');
@@ -603,7 +642,7 @@ assert.equal(document.getElementById('library-preview-status').textContent,'Unmu
 muteForLibrary.checked=false;muteForLibrary.dispatchEvent(new window.Event('change'));
 await tapButton(previewButtons()[0]);
 const optedOutAudio=audios.at(-1);
-mobileToggle.checked=false;mobileToggle.dispatchEvent(new window.Event('change'));
+mobileToggle.checked=true;mobileToggle.dispatchEvent(new window.Event('change'));
 assert.equal(optedOutAudio.paused,true,'turning preview off stops audio');
 const beforeDisabledLibrary=audios.length;
 await tapButton(previewButtons()[1]);
@@ -611,7 +650,7 @@ assert.equal(audios.length,beforeDisabledLibrary);
 assert.equal(calls.filter(call=>call.url==='/swap-sound').length,initialLocalSwaps,'preview never uploads to Discord');
 console.log('PASS: on-demand local Ogg/MP3 previews, stop/switch, actual-play analytics, stale callbacks, failures, mute and opt-out');
 
-mobileToggle.checked=true;mobileToggle.dispatchEvent(new window.Event('change'));
+mobileToggle.checked=false;mobileToggle.dispatchEvent(new window.Event('change'));
 await tapButton(previewButtons()[0]);
 const beforeBoardPreview=audios.at(-1);
 await click('#soundboard-0 [data-action="preview"]');
@@ -712,6 +751,12 @@ assert.equal(document.getElementById('upload-account').hidden,true);assert.equal
 uploadFile.files=[new File(['sample audio'],'My upload.wav',{type:'audio/wav'})];
 uploadFile.dispatchEvent(new window.Event('change'));
 assert.equal(uploadName.value,'My upload');assert.ok(uploadAudio.src.startsWith('blob:'));assert.equal(document.getElementById('upload-edit-step').hidden,false);
+uploadAudio.duration=166;uploadAudio.dispatchEvent(new window.Event('loadedmetadata'));
+assert.equal(document.getElementById('upload-next').disabled,false,'long source accepted');
+assert.equal(document.getElementById('clip-end').max,'166');
+document.getElementById('clip-start').value='160';document.getElementById('clip-start').dispatchEvent(new window.Event('input'));
+assert.equal(document.getElementById('clip-end').value,'165','can trim after two minutes');
+assert.equal(document.getElementById('upload-next').disabled,false);
 uploadAudio.duration=20;uploadAudio.dispatchEvent(new window.Event('loadedmetadata'));
 const clipStart=document.getElementById('clip-start'),clipEnd=document.getElementById('clip-end'),clipVolume=document.getElementById('clip-volume');
 assert.equal(clipEnd.value,'5');assert.equal(document.getElementById('upload-next').disabled,false);
@@ -762,6 +807,13 @@ await click('#upload-choose-emoji');await click('#upload-emoji-picker [data-emoj
 uploadDescription.value='A user uploaded clip';
 const beforeUploadSwaps=calls.filter(call=>call.url==='/swap-sound').length;
 holdNextUpload=true;
+window.OfflineAudioContext=class {
+ async decodeAudioData() {
+  const samples=new Float32Array(20*22050).fill(-0.5);
+  samples.fill(0.5,3*22050,7*22050);
+  return {duration:20,sampleRate:22050,length:samples.length,numberOfChannels:1,getChannelData:()=>samples};
+ }
+};
 const victoryNotes=[];
 window.AudioContext=class {
  state='running'; currentTime=0; destination={};
@@ -772,11 +824,17 @@ window.AudioContext=class {
 };
 const submitUpload=()=>uploadForm.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
 submitUpload();submitUpload();
+await new Promise(setImmediate);
 assert.equal(calls.filter(call=>call.url==='/upload-sound').length,1,'duplicate submit should be blocked');
 assert.equal(document.getElementById('sound-upload-fields').disabled,true);
 assert.equal(document.getElementById('save-sound-upload').getAttribute('aria-busy'),'true');
 const firstUpload=calls.filter(call=>call.url==='/upload-sound')[0];
-assert.equal(firstUpload.headers['X-CSRF-Token'],'test-csrf');assert.equal(firstUpload.body.get('start'),'3');assert.equal(firstUpload.body.get('end'),'7');assert.equal(firstUpload.body.get('volume'),'0.4');assert.equal(firstUpload.body.get('file').name,'My upload.wav');assert.equal(firstUpload.body.get('emoji'),'🦆');assert.equal(firstUpload.body.get('description'),'A user uploaded clip');
+assert.equal(firstUpload.headers['X-CSRF-Token'],'test-csrf');assert.equal(firstUpload.body.get('start'),null);assert.equal(firstUpload.body.get('end'),null);assert.equal(firstUpload.body.get('volume'),'0.4');assert.equal(firstUpload.body.get('file').name,'selected-clip.wav');
+const uploadedWav=new DataView(await firstUpload.body.get('file').arrayBuffer());
+assert.equal(firstUpload.body.get('file').size,44+4*22050*2,'only four selected seconds uploaded');
+assert.equal(uploadedWav.getUint32(24,true),22050);
+assert.equal(uploadedWav.getInt16(44,true),16384,'selected audio starts at requested source time, before volume adjustment');
+assert.equal(uploadedWav.getInt16(uploadedWav.byteLength-2,true),16384,'selected audio ends at requested source time');assert.equal(firstUpload.body.get('emoji'),'🦆');assert.equal(firstUpload.body.get('description'),'A user uploaded clip');
 pendingUploadReply({ok:false,text:async()=> 'Temporary upload failure'});await new Promise(setImmediate);
 assert.equal(victoryNotes.length,0,'failed uploads never play the fanfare');
 assert.equal(uploadDialog.hasAttribute('open'),true);assert.equal(document.getElementById('upload-error').textContent,'Temporary upload failure');assert.equal(document.getElementById('sound-upload-fields').disabled,false);
@@ -796,16 +854,16 @@ for (const extension of ['oga','OGA']) {
 const drop=new window.Event('drop',{bubbles:true,cancelable:true});Object.defineProperty(drop,'dataTransfer',{value:{files:[new File(['audio'],'Dropped clip.oga',{type:'audio/ogg'})]}});
 document.getElementById('upload-dropzone').dispatchEvent(drop);assert.equal(uploadName.value,'Dropped clip');assert.equal(document.getElementById('upload-edit-step').hidden,false);
 await click('#cancel-sound-upload');assert.equal(uploadAudio.hidden,true);assert.equal(uploadDialog.hasAttribute('open'),false);
-mobileToggle.checked=false;mobileToggle.dispatchEvent(new window.Event('change'));await click('#open-sound-upload');assert.equal(uploadDialog.hasAttribute('open'),false);
+mobileToggle.checked=true;mobileToggle.dispatchEvent(new window.Event('change'));await click('#open-sound-upload');assert.equal(uploadDialog.hasAttribute('open'),false);
 console.log('PASS: preview-only upload dialog, file/drop preview, emoji selection, multipart fields, loading/duplicate guard, errors, success, size validation, and cleanup');
 
-mobileToggle.checked=true;mobileToggle.dispatchEvent(new window.Event('change'));
+mobileToggle.checked=false;mobileToggle.dispatchEvent(new window.Event('change'));
 uploadAccount={configured:true,canUpload:false,csrf:'',user:undefined};
 await click('#open-sound-upload');assert.equal(document.getElementById('sound-upload-fields').hidden,true);assert.equal(document.getElementById('upload-step-label').hidden,true);assert.equal(document.getElementById('upload-discord-login').hidden,false);assert.equal(document.getElementById('save-sound-upload').hidden,true);
 await click('#cancel-sound-upload');
 uploadAccount={configured:true,canUpload:false,csrf:'test-csrf',user:{id:'99999',username:'not-approved'}};
 await click('#open-sound-upload');assert.equal(document.getElementById('upload-account').hidden,true);assert.equal(document.getElementById('sound-upload-fields').hidden,true);assert.equal(document.getElementById('upload-step-label').hidden,true);assert.ok(document.getElementById('upload-error').textContent.includes('allow uploads'));assert.equal(document.getElementById('upload-discord-logout'),null);
-await click('#preview-account-logout');assert.equal(document.getElementById('upload-account').hidden,false);assert.equal(document.getElementById('upload-discord-login').hidden,false);assert.equal(document.getElementById('preview-account-login').hidden,false);assert.equal(document.getElementById('preview-account-logout').hidden,true);
+await click('#preview-account-logout');assert.equal(document.getElementById('sound-change-actions').hidden,true);assert.equal(document.getElementById('upload-account').hidden,false);assert.equal(document.getElementById('upload-discord-login').hidden,false);assert.equal(document.getElementById('preview-account-login').hidden,false);assert.equal(document.getElementById('preview-account-logout').hidden,true);
 await click('#cancel-sound-upload');
 console.log('PASS: trim/volume preview, guided details flow, Discord session gating, allowlist feedback, and logout');
 
@@ -821,12 +879,12 @@ assert.equal(document.getElementById('preview-account-login').hidden,false);asse
 assert.equal(document.getElementById('sound-upload-fields').hidden,true);
 assert.equal(document.getElementById('upload-step-label').hidden,true);
 await click('#cancel-sound-upload');
-mobileToggle.checked=false;mobileToggle.dispatchEvent(new window.Event('change'));
+mobileToggle.checked=true;mobileToggle.dispatchEvent(new window.Event('change'));
 assert.equal(document.getElementById('preview-account').hidden,true);
 console.log('PASS: preview account header, avatar, CSRF sign-out, failure feedback, and synchronized uploader logout');
 
 uploadAccount={configured:true,canUpload:true,csrf:'menu-csrf',user:{id:'12345',username:'Menu user'}};
-mobileToggle.checked=true;mobileToggle.dispatchEvent(new window.Event('change'));
+mobileToggle.checked=false;mobileToggle.dispatchEvent(new window.Event('change'));
 await new Promise(resolve=>setTimeout(resolve,10));
 const accountMenu=document.getElementById('preview-account-menu'),menuToggle=document.getElementById('preview-account-menu-toggle'),accountNavigation=document.getElementById('preview-account-navigation');
 assert.equal(accountMenu.hidden,false);
@@ -857,9 +915,9 @@ await click('#preview-account-menu-toggle');
 const menuMute=document.getElementById('mute-sounds-checkbox');menuMute.checked=true;menuMute.dispatchEvent(new window.Event('change',{bubbles:true}));
 menuMute.dispatchEvent(new window.Event('click',{bubbles:true}));assert.equal(accountNavigation.hidden,false);
 assert.equal(String(preferences.get('mute-sounds-checkbox')),'true');
-mobileToggle.checked=false;mobileToggle.dispatchEvent(new window.Event('change'));
+mobileToggle.checked=true;mobileToggle.dispatchEvent(new window.Event('change'));
 assert.equal(menuMute.closest('.sound-settings').parentElement.id,'sound-settings-home');assert.equal(menuMute.checked,true);
-mobileToggle.checked=true;mobileToggle.dispatchEvent(new window.Event('change'));await new Promise(resolve=>setTimeout(resolve,10));
+mobileToggle.checked=false;mobileToggle.dispatchEvent(new window.Event('change'));await new Promise(resolve=>setTimeout(resolve,10));
 assert.equal(menuMute.closest('.sound-settings').parentElement.id,'preview-sound-settings');assert.equal(menuMute.checked,true);
 assert.equal(document.getElementById('preview-account-menu').hidden,false);
 const libraryColumns=document.getElementById('library-columns');

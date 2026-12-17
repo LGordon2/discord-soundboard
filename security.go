@@ -19,7 +19,8 @@ func securityHeaders(next http.Handler, directory string) http.Handler {
 	index, _ := os.ReadFile(filepath.Join(directory, "index.html"))
 	admin, _ := adminAssets.ReadFile("admin.html")
 	analytics, _ := adminAssets.ReadFile("analytics.html")
-	for _, page := range [][]byte{index, admin, analytics} {
+	requests, _ := adminAssets.ReadFile("requests.html")
+	for _, page := range [][]byte{index, admin, analytics, requests} {
 		for _, match := range inlineScripts.FindAllSubmatch(page, -1) {
 			sum := sha256.Sum256(match[1])
 			scripts = append(scripts, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")

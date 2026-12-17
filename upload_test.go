@@ -419,3 +419,49 @@ func TestUploadRejectsDisguisedNonAudio(t *testing.T) {
 		t.Fatal("invalid uploads left files", err)
 	}
 }
+
+func TestUploadLongSourceKeepsClipLimit(t *testing.T) {
+	for _, program := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(program); err != nil {
+			t.Skip(program + " unavailable")
+		}
+	}
+	source := filepath.Join(t.TempDir(), "long.mp3")
+	if output, err := exec.Command("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000:duration=166", "-c:a", "libmp3lame", "-b:a", "32k", source).CombinedOutput(); err != nil {
+		t.Fatal(err, string(output))
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := testUploadHandler(t)
+	result := sendUpload(t, h, "test-user", "Long source excerpt", "long.mp3", "", data, map[string]string{"start": "160", "end": "164", "volume": "1"})
+	if result.Code != 201 {
+		t.Fatalf("long source rejected: %d %s", result.Code, result.Body.String())
+	}
+	duration, err := uploadAudioDuration(context.Background(), filepath.Join(h.directory, "Long source excerpt.mp3"), 5)
+	if err != nil || duration < 4 || duration > 4.2 {
+		t.Fatal("wrong excerpt duration", duration, err)
+	}
+	for _, fields := range []map[string]string{{"start": "160", "end": "166"}, {"start": "165", "end": "169"}, nil} {
+		result := sendUpload(t, h, "test-user", "Invalid long excerpt", "long.mp3", "", data, fields)
+		if result.Code != 400 {
+			t.Fatalf("invalid selection accepted: %v %d %s", fields, result.Code, result.Body.String())
+		}
+	}
+}
+
+func TestWithStoredSoundAddsSortedAndReplacesWithoutMutating(t *testing.T) {
+	old := &soundLibrary{files: []string{"alpha.ogg", "Charlie.ogg"}, uploads: storedSoundMap{"alpha.ogg": {Name: "alpha"}, "Charlie.ogg": {Name: "Charlie"}}}
+	added := old.withStoredSound("bravo.mp3", CreateSoundboardSoundRequest{Name: "bravo"})
+	if got := strings.Join(added.files, ","); got != "alpha.ogg,bravo.mp3,Charlie.ogg" {
+		t.Fatalf("files = %s", got)
+	}
+	if !added.uploads.containsName("bravo") || len(old.files) != 2 || old.uploads.containsName("bravo") {
+		t.Fatal("new sound missing or original library mutated")
+	}
+	replaced := added.withStoredSound("alpha.ogg", CreateSoundboardSoundRequest{Name: "alpha", Sound: "new"})
+	if len(replaced.files) != 3 || replaced.uploads["alpha.ogg"].Sound != "new" || added.uploads["alpha.ogg"].Sound == "new" {
+		t.Fatalf("replace failed: %v", replaced.files)
+	}
+}

@@ -13,6 +13,16 @@ import (
 )
 
 const databaseSchema = `
+CREATE TABLE IF NOT EXISTS sound_requests (
+ id INTEGER PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+ user_id TEXT NOT NULL, username TEXT NOT NULL, created_at TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'Requested' CHECK(status IN ('Requested','In progress','Added','Declined')));
+CREATE TABLE IF NOT EXISTS archived_sound_requests (
+ request_id INTEGER PRIMARY KEY REFERENCES sound_requests(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS request_sounds (
+ request_id INTEGER PRIMARY KEY REFERENCES sound_requests(id) ON DELETE CASCADE, filename TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sound_change_requests (request_id INTEGER PRIMARY KEY REFERENCES sound_requests(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK(kind IN ('rename','delete')), sound_name TEXT NOT NULL, new_name TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS sound_volumes (name TEXT PRIMARY KEY, volume REAL NOT NULL CHECK(volume>=0 AND volume<=1));
 CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS analytics_state (
  id INTEGER PRIMARY KEY CHECK(id=1), since TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -27,6 +37,8 @@ CREATE TABLE IF NOT EXISTS upload_sessions (
  token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, username TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sound_uploads (
  filename TEXT PRIMARY KEY, uploader_id TEXT NOT NULL, uploader_name TEXT NOT NULL, uploaded_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sound_creation (
+ name TEXT PRIMARY KEY, created_at TEXT NOT NULL, estimated INTEGER NOT NULL CHECK(estimated IN (0,1)));
 CREATE TABLE IF NOT EXISTS sound_emoji_overrides (name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS sound_metadata (
  name TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '', emoji_id TEXT NOT NULL DEFAULT '', emoji_name TEXT NOT NULL DEFAULT '');
@@ -73,7 +85,7 @@ func initializeDatabase(db *sql.DB, analyticsFile, metadataFile string) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version > 3 {
+	if version > 10 {
 		return fmt.Errorf("database schema %d is newer than this application", version)
 	}
 	tx, err := db.Begin()
@@ -83,6 +95,11 @@ func initializeDatabase(db *sql.DB, analyticsFile, metadataFile string) error {
 	defer tx.Rollback()
 	if _, err = tx.Exec(databaseSchema); err != nil {
 		return err
+	}
+	if version < 6 {
+		if _, err = tx.Exec("INSERT OR IGNORE INTO archived_sound_requests(request_id) SELECT id FROM sound_requests WHERE status IN ('Added','Declined')"); err != nil {
+			return err
+		}
 	}
 	if version < 2 {
 		if _, err = tx.Exec("ALTER TABLE upload_sessions ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"); err != nil {
@@ -128,7 +145,7 @@ func initializeDatabase(db *sql.DB, analyticsFile, metadataFile string) error {
 			return err
 		}
 	}
-	if _, err = tx.Exec("PRAGMA user_version=3"); err != nil {
+	if _, err = tx.Exec("PRAGMA user_version=10"); err != nil {
 		return err
 	}
 	return tx.Commit()

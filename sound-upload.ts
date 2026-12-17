@@ -1,4 +1,5 @@
 import { createUploadVictory } from './upload-victory';
+import { prepareClientClip } from './client-clip';
 import { renderEmojiSelection } from './emoji-selection';
 import { isSingleEmojiValue, singleEmojiMessage } from './single-emoji';
 import { loadDiscordSession, subscribeDiscordSession } from './discord-account';
@@ -127,15 +128,18 @@ export const initSoundUpload = (stopOtherAudio: () => void = () => {}) => {
         editor.stop();
         const clip = editor.selection();
         const body = new FormData();
-        body.append('file', selected); body.append('name', name.value.trim());
+        body.append('name', name.value.trim());
         body.append('description', (document.getElementById('upload-description') as HTMLTextAreaElement).value);
         body.append('emoji', emoji.value);
-        body.append('start',String(clip.start));body.append('end',String(clip.end));body.append('volume',String(clip.volume));
+        body.append('volume',String(clip.volume));
         busy = true; fields.disabled = true; cancel.disabled = true; save.disabled = true;
         next.disabled=true;back.disabled=true;
-        hidePicker(); error.textContent = 'Uploading and preparing audio…'; save.setAttribute('aria-busy', 'true');
-        save.innerHTML = '<span class="switch-spinner" aria-hidden="true"></span> Uploading…';
+        hidePicker(); error.textContent = 'Preparing selected clip on your device…'; save.setAttribute('aria-busy', 'true');
+        save.innerHTML = '<span class="switch-spinner" aria-hidden="true"></span> Preparing…';
         try {
+            body.append('file', await prepareClientClip(selected, clip.start, clip.end));
+            error.textContent = 'Uploading selected clip…';
+            save.innerHTML = '<span class="switch-spinner" aria-hidden="true"></span> Uploading…';
             const response = await fetch('/upload-sound', {method: 'POST', headers: {'X-CSRF-Token': csrf}, body, signal: AbortSignal.timeout(120000)});
             if (!response.ok) {
                 const message = (await response.text()).trim().slice(0,300) || 'Upload failed. Please try again.';

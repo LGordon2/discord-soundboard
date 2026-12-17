@@ -72,14 +72,15 @@ whose name is not on the current board use `sound:<id>`. No IP addresses, cookie
 user identifiers, or audio are collected. Preview reports are best effort. The
 analytics endpoint shows sound names/counts to anyone who can access the board.
 
-## Preview UI and production assets
+## UI and production assets
 
-Enable **Preview new UI** at the top of the page for search, favorites, recently
-used sounds, descriptions, and visible Preview/Discord labels. It is off by
-default. The toggle, favorites, and last 24 recent names stay in this browser's
-local storage. Turning preview off restores the existing layout and filters.
+The new UI is the default, with search, favorites, recently
+used sounds, descriptions, and visible Preview/Discord labels. The toggle, favorites, and last 24 recent names stay in this browser's
+local storage. Select **Use old UI** at the top of the page to restore the original layout and filters. This choice is saved in your browser. Previous preview preferences are replaced by the new default.
 
 Choose **Theme → Materia UI (FF7)** at the top of the soundboard for the classic Final Fantasy VII menu look from [materia-ui.com](https://materia-ui.com): deep blue gradient windows, beveled silver borders, pixel lettering, cyan labels, and the hand cursor. **Default** restores the existing appearance. The theme is saved in this browser and works with either UI layout. Materia keeps its classic blue palette in both system light and dark modes.
+
+Choose **Theme → Evangelion** for a control-room style inspired by [Evangelion UI](https://www.ff.bio/ui/evangelion): black panels, amber borders and condensed headings, mint playback indicators, and red warning accents. This theme is saved in the browser, works with either layout, and keeps its dark palette in both system light and dark modes.
 
 In the Materia theme, a successful library upload plays a short synthesized FF7 victory jingle. It respects **Mute sounds**, stops when you start another preview or change themes, and stays silent for failed uploads. The browser unlocks audio when you submit; browsers that block audio still complete the upload normally.
 
@@ -102,10 +103,33 @@ Deploy frontend and backend together when template classes or protocols change.
 
 ## Sound descriptions and emoji
 
+Card titles use 1rem (16px at the default browser size), bold text and single-line
+ellipsis. Hover a title to read the complete name, or open its details dialog.
+Names should aim for 24 characters or fewer; uploads and renames allow up to 32.
+
+The approved naming/emoji cleanup is recorded in `reports/sound-naming-review.json`,
+including the original and resulting filenames and application time. Its temporary
+public review page and CSV were removed after approval. A complete audio and SQLite
+backup is retained in `data/backups/naming-<timestamp>/`. Existing emojis, explicit
+emoji removals, descriptions, upload attribution, request links, and board volume
+settings were preserved. Existing Discord board sounds take the updated library
+name and emoji on their next upload; historical analytics retain original names,
+matching normal library renames.
+
 In preview mode, use **ⓘ** to edit a sound's description or source. Descriptions
 are shared across browsers and committed to SQLite immediately. They appear as
 subtext on both library and uploaded cards. The uploader tooltip remains separate.
 Entries are keyed by name, so same-named MP3/Ogg variants share details.
+
+The Sound details panel also shows when a sound first entered the library.
+New uploads and newly saved Discord sounds record an exact creation time in
+SQLite; changing details, renaming, and swapping Discord slots preserve it.
+Existing sounds use recorded upload times when available, otherwise an estimate
+from the audio modification date, displayed as “Uploaded around” a month/year.
+On first backfill, identical audio in the checkout's legacy `sounds/` directory
+can recover an earlier modification date lost during a storage migration.
+Filename matches take precedence; renamed files require a unique SHA-256 match.
+Dates are persisted once so later file copies do not shift the estimate.
 
 Unicode/custom emoji are captured from Discord snapshots, retained when a sound
 leaves the board, and reused during re-upload. Previously archived sounds without
@@ -163,18 +187,18 @@ representation. ETags remain stable across restarts when the content is unchange
 PUT responses remain `no-store`, and WebSocket metadata invalidations still trigger
 refreshes. No client-side cache management is required for normal browser fetches.
 
-On narrow screens (under 640 px) or touch-first devices, **Preview new UI** also
+On narrow screens (under 640 px) or touch-first devices, the new UI also
 turns on larger touch controls, sticky library search/filters, safe-area-aware
 notifications, and tap-to-replace. Tap **Choose slot** on a library card, then
 **Replace …** or **Use free slot** on an editable uploaded slot. **Cancel** or
 Escape exits without uploading; busy and other users' protected slots cannot be
-chosen. The **+** button continues to add directly to a free slot. Leaving preview
+chosen. The **+** button continues to add directly to a free slot. Switching to the old UI
 or the mobile layout cancels an active selection. The setting remains browser-local.
 
-With **Preview new UI** enabled, library cards include **Preview** to audition
+In the new UI, library cards include **Preview** to audition
 local Ogg/MP3 files without uploading to Discord or occupying a slot. Tap again
 to stop; selecting another local or uploaded preview stops the previous preview.
-Audio loads only on demand. Mute and disabling preview stop local playback.
+Audio loads only on demand. Mute and switching to the old UI stop local playback.
 Actual playback increments the existing SQLite played counter and recent history;
 failed/muted playback and fetching audio files alone do not count as plays.
 The `/library-audio?file=<filename>` endpoint supports GET/HEAD, seeking via byte
@@ -195,10 +219,11 @@ from emoji already stored in sound metadata. Selecting one fills the editor;
 separate lazy-loaded local JavaScript chunk, with no external picker scripts or
 emoji image sheets. Unicode/custom values can still be pasted directly.
 
-Enable **Preview new UI**, then **Upload sound**, to add a clip to the server
-library. Sign in with Discord, choose/drop MP3/Ogg/WAV audio (up to two minutes
-and 10 MiB), select up to five seconds on the waveform/range controls, adjust
-volume, and preview that selection. Continue to name, description and emoji before
+Use **Upload sound** in the new UI to add a clip to the server
+library. Sign in with Discord, choose/drop MP3/Ogg/WAV audio (up to 10 MiB, with no source-duration cap), select up to five seconds on the waveform/range controls, adjust
+volume, and preview that selection. The browser exports only the selected audio as a
+mono WAV before uploading; the server validates it, applies volume, and encodes
+the library MP3. Continue to name, description and emoji before
 saving. The server validates and applies the trim/volume using FFmpeg and stores
 an optimized MP3. File names remain unique, and connected viewers receive the new
 library entry. Existing shared credentials continue to handle Discord slot uploads.
@@ -243,7 +268,15 @@ Open `/admin` and sign in with the owner's Discord account. Admin access is boun
 on the server to the owner's immutable Discord ID, independently of the upload
 allowlist. The top account menu also shows **Manage sounds** for that account.
 
-The page searches, renames, and deletes saved library sounds. Renaming updates
+The page searches, renames, and deletes saved library sounds. Names save
+automatically after a 750 ms pause in typing, with save/error feedback.
+Leaving the field or pressing Enter saves immediately. The volume slider sits below the name field. Each sound also
+has a Board volume slider (0–100%, default 100%) that saves automatically
+on release and displays saving/saved status. This is saved separately from
+the audio and sent to Discord on its next board addition; existing board sounds
+keep their current volume. Library previews use the saved board volume;
+uploaded-board previews use the actual volume reported by Discord. Renames
+preserve the setting and deletions remove it. Renaming updates
 both MP3/Ogg variants, descriptions, emoji, and upload attribution. Deletion
 removes library entries and archives the audio in `sounds/.admin-archive-*`.
 These actions do not edit sounds already installed on the Discord soundboard;
@@ -282,3 +315,38 @@ fragments through DOM HTML sinks and needs a separate migration before enforceme
 The policy blocks unapproved third-party scripts; verify browser DevTools after
 deployment to identify any remaining third-party-cookie issues. Lighthouse scores
 must be measured again against the deployed service.
+
+## Sound requests
+
+Open `/requests` using **Sound requests** next to the settings gear.
+Discord login is required to browse the shared backlog.
+Anyone signed in with Discord can submit a sound idea, optional HTTP(S) source
+link, and notes or timestamps; upload allowlist membership is not required.
+Requests include the signed-in Discord user ID and name, are stored in SQLite,
+and are visible to signed-in users.
+The owner can set Requested, In progress, Added, or Declined status.
+Marking Added requires selecting an existing library sound. The archive shows
+the linked sound with a Listen link; renames preserve the link, and removed
+sounds are labeled unavailable. Changing to another status clears the link. Requests
+remain separate from the audio library; adding a request does not fetch audio
+or upload a sound. Added and Declined automatically move to Archive; setting
+Requested or In progress restores a request to the backlog. Existing completed
+requests move to Archive on upgrade.
+
+Only the owner can archive, restore, or permanently delete requests. Archived
+requests appear on a separate Archive tab and retain their status and attribution.
+Manual archiving remains available. Restore sets the status back to Requested.
+The archive holds 100 requests; when full, restore or delete entries to make room.
+If the archive is full, completing a request is blocked without changing its status.
+Nothing is automatically purged. Delete opens a confirmation page before removal.
+
+Signed-in users can choose **Request rename** or **Request deletion** from a
+sound’s details dialog, or expand **Request a rename or deletion** on `/requests`.
+They select an existing library sound, propose a new name when renaming, and
+optionally give a reason. Requests retain the requester’s attribution and await
+admin review; submitting one never renames or deletes audio. The admin selects **Approve and apply** to apply the requested rename or
+deletion and archive it as Completed. Deletions have a confirmation page and keep
+an archived audio copy for recovery. Request completion and metadata changes
+commit together; failures restore the original audio. The admin can also Decline
+a request or review the sound in Manage sounds. Upload allowlist membership is not required to request
+a change.

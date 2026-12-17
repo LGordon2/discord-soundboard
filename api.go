@@ -101,7 +101,7 @@ func (c *DiscordRestClient) DeleteSoundboardSound(guildId, soundId string) error
 type CreateSoundboardSoundRequest struct {
 	Name      string  `json:"name"`
 	Sound     string  `json:"sound"`
-	Volume    int     `json:"volume"`
+	Volume    float64 `json:"volume"`
 	EmojiID   *string `json:"emoji_id,omitempty"`
 	EmojiName *string `json:"emoji_name,omitempty"`
 }

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sound requests</title>
+<style>
+{{template "admin-style"}}
+textarea,select{font:inherit;width:100%;padding:.5rem .75rem;border:1px solid var(--border);border-radius:.5rem;background:var(--card);color:var(--text)}
+.request-form{margin-top:.75rem}.request-form>h2{margin:0 0 .5rem;font-size:1.15rem}
+textarea{min-height:6rem;resize:vertical}form p{margin:.75rem 0}
+.backlog-heading{margin:2rem 0 1rem;font-size:1.15rem}.backlog-count{font-weight:400;color:var(--muted)}
+.request-card{margin-top:.875rem;padding:0;overflow:hidden}
+.request-body{padding:1.25rem}.request-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem}
+.request-title{margin:0;font-size:1.125rem;line-height:1.4;overflow-wrap:anywhere;min-width:0}
+.request-badge{display:inline-flex;align-items:center;flex-shrink:0;padding:.2rem .625rem;border-radius:999px;font-size:.75rem;font-weight:600;background:#e0e7ff;color:#3730a3;white-space:nowrap}
+.request-badge[data-status="In progress"]{background:#fef3c7;color:#92400e}.request-badge[data-status="Added"]{background:#dcfce7;color:#166534}.request-badge[data-status="Declined"]{background:#f1f5f9;color:#475569}
+.request-meta{display:flex;flex-wrap:wrap;gap:.25rem .75rem;margin:.375rem 0 0;color:var(--muted);font-size:.8125rem}.request-meta time{white-space:nowrap}
+.request-notes{margin:1rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}.request-source{margin:.875rem 0 0;font-size:.875rem}
+.request-status{display:flex;align-items:center;flex-wrap:wrap;gap:.625rem;margin:0;padding:.875rem 1.25rem;border-top:1px solid var(--border)}
+.request-status label{margin:0;font-size:.8125rem;color:var(--muted);font-weight:500}
+.request-status select{width:auto;min-width:9rem;flex:1 1 9rem;max-width:15rem;height:40px;min-height:40px;margin:0;font-size:.875rem;line-height:1.25}
+.request-actions{display:flex;gap:.5rem;flex-wrap:wrap;padding:0 1.25rem .875rem}.request-actions form{margin:0}.request-actions button{font-size:.8125rem;min-height:36px}.request-tabs{display:flex;gap:1rem;margin:2rem 0 1rem}.request-tabs [aria-current="page"]{font-weight:700;text-decoration:underline;text-underline-offset:5px}
+.request-status [hidden]{display:none}.request-status button:disabled{opacity:.5;cursor:not-allowed}
+.request-status button{height:40px;min-height:40px;margin:0;padding:.5rem .875rem;font-size:.875rem;line-height:1.25;white-space:nowrap}
+@media(max-width:420px){.request-body{padding:1rem}.request-status{padding:.875rem 1rem}.request-status label{flex-basis:100%}.request-status select{max-width:none}.request-heading{gap:.5rem}.request-badge{font-size:.6875rem}}
+</style></head>
+<body><main><header><div><a href="/">← Soundboard</a><h1>Sound requests</h1></div>{{if .Admin}}<a href="/admin">Manage sounds</a>{{end}}</header>
+{{if not .SignedIn}}
+<section class="panel"><h2>Sign in to access sound requests</h2><p>You need to be logged in with Discord to browse the backlog and request sounds.</p>{{template "discord-login" "/auth/discord?next=/requests"}}</section>
+{{else if .ApproveID}}
+<section class="panel"><h2>Approve deletion of “{{.ApproveSound}}”?</h2><p>This removes the sound from the shared library and marks the request Completed. Audio is archived for recovery. A copy already on the Discord board stays there.</p>
+<form method="post" action="/requests"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="confirm-approve"><input type="hidden" name="id" value="{{.ApproveID}}"><p><button class="delete" type="submit">Approve deletion</button> <a href="/requests">Cancel</a></p></form></section>
+{{else if .DeleteID}}
+<section class="panel"><h2>Permanently delete “{{.DeleteTitle}}”?</h2><p>This removes the request and its notes permanently.</p>
+<form method="post" action="/requests{{if .Archived}}?view=archive{{end}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="confirm-delete"><input type="hidden" name="id" value="{{.DeleteID}}"><p><button class="delete" type="submit">Permanently delete request</button> <a href="/requests{{if .Archived}}?view=archive{{end}}">Cancel</a></p></form></section>
+{{else}}
+{{if .Applied}}<p class="message" role="status">✓ Request approved and change applied.</p>{{end}}
+<p class="muted">Have a sound in mind? Add it to the backlog with a source or timestamp to help us find the right clip.</p>
+{{if not .Archived}}<section class="panel request-form"><h2>Request a sound</h2>{{if .SignedIn}}<p class="muted">Signed in as {{.Username}}</p>
+<form method="post" action="/requests"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="create">
+<p><label for="request-title">Sound name or idea</label><input id="request-title" name="title" required minlength="2" maxlength="120" placeholder="What sound would you like?"></p>
+<p><label for="request-source">Source link (optional)</label><input id="request-source" name="source" type="url" maxlength="2048" placeholder="https://…"></p>
+<p><label for="request-notes">Notes or timestamp (optional)</label><textarea id="request-notes" name="notes" maxlength="1000" placeholder="Which moment or phrase should we use?"></textarea></p><button type="submit">Add request</button></form>
+{{else}}<p>Sign in with Discord to add a request. Sign in to browse the backlog.</p>{{template "discord-login" "/auth/discord?next=/requests"}}{{end}}</section>{{end}}
+{{if not .Archived}}<details class="panel request-form" id="change-request" {{if .ChangeType}}open{{end}}><summary>Request a rename or deletion</summary><p class="muted">Ask the admin to rename or delete a library sound. Requests do not change sounds automatically.</p>
+<form method="post" action="/requests"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="create-change">
+<p><label for="change-type">Request type</label><select id="change-type" name="change_type"><option value="rename" {{if ne .ChangeType "delete"}}selected{{end}}>Rename sound</option><option value="delete" {{if eq .ChangeType "delete"}}selected{{end}}>Delete sound</option></select></p>
+<p><label for="change-sound">Sound</label><select id="change-sound" name="sound" required><option value="">Choose a sound</option>{{$selected:=.SelectedSound}}{{range .LibraryNames}}<option value="{{.}}" {{if eq . $selected}}selected{{end}}>{{.}}</option>{{end}}</select></p>
+<p id="change-name-field" {{if eq .ChangeType "delete"}}hidden{{end}}><label for="change-new-name">Proposed name</label><input id="change-new-name" name="new_name" minlength="2" maxlength="32" {{if ne .ChangeType "delete"}}required{{else}}disabled{{end}}></p>
+<p><label for="change-notes">Reason (optional)</label><textarea id="change-notes" name="notes" maxlength="1000" placeholder="Why should this sound be renamed or deleted?"></textarea></p><button type="submit">Send to admin</button></form></details>{{end}}
+<p class="muted">Added, Completed, and Declined move to Archive. Requested and In progress stay in the backlog.</p>
+<nav class="request-tabs" aria-label="Request lists"><a href="/requests" {{if not .Archived}}aria-current="page"{{end}}>Backlog</a><a href="/requests?view=archive" {{if .Archived}}aria-current="page"{{end}}>Archive</a></nav>
+{{if .Archived}}<p class="muted">Up to 100 archived requests. {{if .Admin}}Restore a request to the backlog or permanently delete it to make room.{{end}}</p>{{end}}
+<h2 class="backlog-heading">{{if .Archived}}Archive{{else}}Backlog{{end}} <span class="backlog-count">({{len .Requests}})</span></h2>
+{{range .Requests}}
+<article class="panel request-card">
+<div class="request-body">
+<div class="request-heading"><h3 class="request-title">{{.Title}}</h3><span class="request-badge" data-status="{{.Status}}">{{.StatusLabel}}</span></div>
+<p class="request-meta"><span>Requested by <strong>{{.Username}}</strong></span><time datetime="{{.Created}}" title="{{.Created}}">{{requestDate .Created}}</time></p>
+{{if .Kind}}<p class="request-source">Sound: <strong>{{.Target}}</strong>{{if eq .Kind "rename"}} → <strong>{{.NewName}}</strong>{{else}} · Deletion requested{{end}}</p>{{if $.Admin}}<p class="request-source"><a href="/admin?sound={{.Target}}">Review in Manage sounds</a> · Approval applies this library change and marks the request Completed.</p>{{end}}{{end}}
+{{if .Sound}}<p class="request-source">Fulfilled by: <strong>{{.Sound}}</strong>{{if .SoundAvailable}} · <a href="/library-audio?file={{.Sound}}" target="_blank" rel="noopener">Listen</a>{{else}} (no longer in library){{end}}</p>{{end}}
+{{if .Notes}}<p class="request-notes">{{.Notes}}</p>{{end}}
+{{if .Source}}<p class="request-source"><a href="{{.Source}}" target="_blank" rel="noopener noreferrer">View source ↗</a></p>{{end}}
+</div>
+{{if $.Admin}}
+{{if and .Kind (not $.Archived) (or (eq .Status "Requested") (eq .Status "In progress"))}}<div class="request-actions"><form method="post" action="/requests"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="approve"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" {{if eq .Kind "delete"}}class="delete"{{end}}>Approve and apply{{if eq .Kind "delete"}}…{{end}}</button></form></div>{{end}}
+<form class="request-status" method="post" action="/requests{{if $.Archived}}?view=archive{{end}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="status"><input type="hidden" name="id" value="{{.ID}}">
+<label for="status-{{.ID}}">Status</label>
+<select id="status-{{.ID}}" name="status"><option {{if eq .Status "Requested"}}selected{{end}}>Requested</option><option {{if eq .Status "In progress"}}selected{{end}}>In progress</option><option value="Added" {{if eq .Status "Added"}}selected{{end}}>{{if .Kind}}Completed{{else}}Added{{end}}</option><option {{if eq .Status "Declined"}}selected{{end}}>Declined</option></select>
+{{if not .Kind}}<label for="sound-{{.ID}}" data-sound-label {{if ne .Status "Added"}}hidden{{end}}>Sound for Added</label>
+<select id="sound-{{.ID}}" name="sound" {{if eq .Status "Added"}}required{{else}}hidden disabled{{end}}><option value="">Choose a library sound</option>{{$selected := .Sound}}{{range $.Sounds}}<option value="{{.}}" {{if eq . $selected}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+<button type="submit" {{if and (eq .Status "Added") (not .Kind) (not .SoundAvailable)}}disabled{{end}}>Update status</button>
+</form>
+<div class="request-actions">
+<form method="post" action="/requests{{if $.Archived}}?view=archive{{end}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="{{if $.Archived}}restore{{else}}archive{{end}}"><button type="submit">{{if $.Archived}}Restore as Requested{{else}}Archive{{end}}</button></form>
+<form method="post" action="/requests{{if $.Archived}}?view=archive{{end}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="delete"><button class="delete" type="submit">Delete…</button></form>
+</div>
+{{end}}
+</article>
+{{else}}<p class="muted">{{if .Archived}}No archived requests.{{else}}No requests yet. Be the first to suggest a sound.{{end}}</p>{{end}}
+{{end}}
+</main><script>
+for (const form of document.querySelectorAll('.request-status')) {
+ const status = form.elements.status;
+ const sound = form.elements.sound;
+ if (!sound) continue;
+ const label = form.querySelector('[data-sound-label]');
+ const submit = form.querySelector('button[type="submit"]');
+ const update = () => {
+  const added = status.value === 'Added';
+  label.hidden = !added;
+  sound.hidden = !added;
+  sound.disabled = !added;
+  sound.required = added;
+  submit.disabled = added && !sound.value;
+ };
+ status.addEventListener('change', update);
+ sound.addEventListener('change', update);
+ update();
+}
+const changeType=document.getElementById('change-type');
+if(changeType){
+ const input=document.getElementById('change-new-name');
+ const update=()=>{const rename=changeType.value==='rename';document.getElementById('change-name-field').hidden=!rename;input.required=rename;input.disabled=!rename;};
+ changeType.addEventListener('change',update);update();
+}
+</script></body></html>

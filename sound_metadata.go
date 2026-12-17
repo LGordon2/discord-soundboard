@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -20,10 +21,13 @@ import (
 )
 
 type SoundMetadata struct {
-	Description string `json:"description"`
-	emojiEdited bool
-	EmojiID     string `json:"emoji_id,omitempty"`
-	EmojiName   string `json:"emoji_name,omitempty"`
+	Description        string   `json:"description"`
+	BoardVolume        *float64 `json:"board_volume,omitempty"`
+	CreatedAt          string   `json:"created_at,omitempty"`
+	CreatedAtEstimated bool     `json:"created_at_estimated,omitempty"`
+	emojiEdited        bool
+	EmojiID            string `json:"emoji_id,omitempty"`
+	EmojiName          string `json:"emoji_name,omitempty"`
 }
 
 type soundMetadataFile struct {
@@ -36,6 +40,7 @@ type SoundMetadataStore struct {
 	flushMu               sync.Mutex
 	data                  soundMetadataFile
 	db                    *sql.DB
+	volumes               map[string]float64
 	dirty                 map[string]uint64
 	version, savedVersion uint64
 	stop, done            chan struct{}
@@ -46,7 +51,7 @@ type SoundMetadataStore struct {
 }
 
 func newSoundMetadataStore(db *sql.DB) (*SoundMetadataStore, error) {
-	m := &SoundMetadataStore{db: db, data: soundMetadataFile{Version: 1, Sounds: make(map[string]SoundMetadata)}, dirty: make(map[string]uint64), stop: make(chan struct{}), done: make(chan struct{})}
+	m := &SoundMetadataStore{db: db, data: soundMetadataFile{Version: 1, Sounds: make(map[string]SoundMetadata)}, dirty: make(map[string]uint64), volumes: make(map[string]float64), stop: make(chan struct{}), done: make(chan struct{})}
 	rows, err := db.Query("SELECT m.name,m.description,m.emoji_id,m.emoji_name,o.name IS NOT NULL FROM sound_metadata m LEFT JOIN sound_emoji_overrides o ON o.name=m.name")
 	if err != nil {
 		return nil, err
@@ -61,6 +66,30 @@ func newSoundMetadataStore(db *sql.DB) (*SoundMetadataStore, error) {
 		m.data.Sounds[name] = entry
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	volumeRows, err := db.Query("SELECT name,volume FROM sound_volumes")
+	if err != nil {
+		return nil, err
+	}
+	for volumeRows.Next() {
+		var name string
+		var volume float64
+		if err := volumeRows.Scan(&name, &volume); err != nil {
+			volumeRows.Close()
+			return nil, err
+		}
+		m.volumes[name] = volume
+	}
+	err = volumeRows.Err()
+	volumeRows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := m.loadCreationTimes(); err != nil {
 		return nil, err
 	}
 	go func() {
@@ -86,6 +115,12 @@ func (m *SoundMetadataStore) snapshotLocked() map[string]SoundMetadata {
 	for name, value := range m.data.Sounds {
 		result[name] = value
 	}
+	for name, volume := range m.volumes {
+		entry := result[name]
+		v := volume
+		entry.BoardVolume = &v
+		result[name] = entry
+	}
 	return result
 }
 func (m *SoundMetadataStore) Snapshot() map[string]SoundMetadata {
@@ -100,10 +135,10 @@ func (m *SoundMetadataStore) representation() ([]byte, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.encoded == nil || m.encodedVersion != m.version {
-		data, err := json.Marshal(m.data.Sounds)
+		data, err := json.Marshal(m.snapshotLocked())
 		if err != nil {
 			panic(err)
-		} // SoundMetadata contains only strings.
+		}
 		sum := sha256.Sum256(data)
 		m.encoded = data
 		m.etag = fmt.Sprintf(`"%x"`, sum[:16])
@@ -156,6 +191,9 @@ func (m *SoundMetadataStore) setEmoji(name string, id, emoji *string, force bool
 func (m *SoundMetadataStore) ApplyEmoji(request CreateSoundboardSoundRequest) CreateSoundboardSoundRequest {
 	m.mu.RLock()
 	entry, ok := m.data.Sounds[request.Name]
+	if volume, set := m.volumes[request.Name]; set {
+		request.Volume = volume
+	}
 	m.mu.RUnlock()
 	if !ok {
 		return request
@@ -334,6 +372,12 @@ func (m *SoundMetadataStore) saveUploadedDetails(name, description, id, emoji st
 	defer m.flushMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	entry := m.data.Sounds[name]
+	if entry.CreatedAt == "" {
+		entry.CreatedAt = now
+		entry.CreatedAtEstimated = false
+	}
 	tx, err := m.db.Begin()
 	if err != nil {
 		return err
@@ -345,14 +389,43 @@ func (m *SoundMetadataStore) saveUploadedDetails(name, description, id, emoji st
 	if _, err = tx.Exec("INSERT OR IGNORE INTO sound_emoji_overrides(name) VALUES(?)", name); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("INSERT INTO sound_uploads(filename,uploader_id,uploader_name,uploaded_at) VALUES(?,?,?,?) ON CONFLICT(filename) DO UPDATE SET uploader_id=excluded.uploader_id,uploader_name=excluded.uploader_name,uploaded_at=excluded.uploaded_at", name+".mp3", user.ID, user.Username, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+	if _, err = tx.Exec("INSERT INTO sound_uploads(filename,uploader_id,uploader_name,uploaded_at) VALUES(?,?,?,?) ON CONFLICT(filename) DO UPDATE SET uploader_id=excluded.uploader_id,uploader_name=excluded.uploader_name,uploaded_at=excluded.uploaded_at", name+".mp3", user.ID, user.Username, now); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("INSERT OR IGNORE INTO sound_creation(name,created_at,estimated) VALUES(?,?,?)", name, entry.CreatedAt, entry.CreatedAtEstimated); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	m.data.Sounds[name] = SoundMetadata{Description: description, EmojiID: id, EmojiName: emoji, emojiEdited: true}
+	entry.Description, entry.EmojiID, entry.EmojiName, entry.emojiEdited = description, id, emoji, true
+	m.data.Sounds[name] = entry
 	m.version++
 	m.dirty[name] = m.version
+	return nil
+}
+
+func (m *SoundMetadataStore) BoardVolume(name string) float64 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if volume, ok := m.volumes[name]; ok {
+		return volume
+	}
+	return 1
+}
+func (m *SoundMetadataStore) saveBoardVolume(name string, volume float64) error {
+	if math.IsNaN(volume) || math.IsInf(volume, 0) || volume < 0 || volume > 1 {
+		return fmt.Errorf("volume must be between 0 and 100 percent")
+	}
+	m.flushMu.Lock()
+	defer m.flushMu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, err := m.db.Exec("INSERT INTO sound_volumes(name,volume) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET volume=excluded.volume", name, volume); err != nil {
+		return err
+	}
+	m.volumes[name] = volume
+	m.version++
+	m.encoded = nil
 	return nil
 }

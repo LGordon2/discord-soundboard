@@ -1,3 +1,4 @@
+import { getSoundMetadata } from './sound-metadata';
 import { trackSoundProgress, stopSoundProgress } from './sound-progress';
 let current: {audio: HTMLAudioElement; button: HTMLButtonElement; card: HTMLElement} | null = null;
 let recent = (_name: string) => {};
@@ -69,6 +70,7 @@ export const initLibraryPreview = (onRecent: (name: string) => void, isMuted: ()
         const name = card.getAttribute('data-soundname') || '';
         const filename = name + (card.getAttribute('data-soundext') || '');
         const audio = new Audio(`/library-audio?${new URLSearchParams({file: filename})}`);
+        audio.volume = getSoundMetadata(name)?.board_volume ?? 1;
         current = {audio, button, card};
         trackSoundProgress(card, audio);
         button.setAttribute('aria-busy', 'true');

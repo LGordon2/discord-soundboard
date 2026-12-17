@@ -119,6 +119,9 @@ const playSound = (elId: any, soundId: string, sent: boolean) => {
         playingAudio[soundId].pause();
     }
     const audio = new Audio(`https://cdn.discordapp.com/soundboard-sounds/${soundId}`);
+    const card = document.getElementById(elId) || Array.from(document.querySelectorAll<HTMLElement>('.sound-card')).find(card => card.getAttribute('data-soundid') === soundId);
+    const volume = Number(card?.getAttribute('data-volume') ?? 1);
+    audio.volume = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 1;
     playingAudio[soundId] = audio;
     // Count actual user previews once, excluding muted/failed playback and the
     // automatic local echoes of sends to Discord.

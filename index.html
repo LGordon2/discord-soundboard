@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="ui-preview">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Browse, preview, and switch sounds on the shared Discord soundboard.">
-    <script>try{if(localStorage.getItem("soundboard-ui-preview")==="true")document.documentElement.classList.add("ui-preview");document.documentElement.classList.toggle("theme-materia",localStorage.getItem("soundboard-theme")==="materia")}catch{}</script>
+    <script>try{document.documentElement.classList.toggle("ui-preview",localStorage.getItem("soundboard-ui-legacy")!=="true");for(const theme of ["materia","evangelion"])document.documentElement.classList.toggle("theme-"+theme,localStorage.getItem("soundboard-theme")===theme)}catch{}</script>
     <link href="index.css" rel="stylesheet" />
     <title>Discord Soundboard</title>
     <link rel="shortcut icon" href="/headset.png" type="image/x-icon">
@@ -21,15 +21,17 @@
                     <select id="soundboard-theme">
                         <option value="default">Default</option>
                         <option value="materia">Materia UI (FF7)</option>
+                        <option value="evangelion">Evangelion</option>
                     </select>
                 </label>
                 <label class="ui-preview-toggle">
                     <input id="ui-preview-toggle" type="checkbox" aria-controls="library-tools">
-                    Preview new UI
+                    Use old UI
                 </label>
                 <div id="preview-account" hidden>
                     <p id="preview-account-identity" hidden></p>
                     <div id="preview-account-menu" hidden>
+                        <a id="account-requests-link" href="/requests">Sound requests</a>
                         <button id="preview-account-menu-toggle" type="button" aria-label="Settings" aria-expanded="false" aria-controls="preview-account-navigation" title="Settings">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 3-.6 2.4-2.1 1.2-2.4-.6-2 3.5L3.7 11v2L1.9 14.5l2 3.5 2.4-.6 2.1 1.2L9 21h6l.6-2.4 2.1-1.2 2.4.6 2-3.5-1.8-1.5v-2l1.8-1.5-2-3.5-2.4.6-2.1-1.2L15 3Z"/><circle cx="12" cy="12" r="3"/></svg>
                         </button>
@@ -147,7 +149,7 @@
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
                 </button>
             </div>
-            <p class="details-help">Save a clip to the shared library. MP3, Ogg, or WAV up to 2 minutes and 10 MB. Select a clip up to 5 seconds, then add its details.</p>
+            <p class="details-help">Save a clip to the shared library. MP3, Ogg, or WAV up to 10 MB. Longer audio is supported. Select a clip up to 5 seconds. Only that selection is uploaded.</p>
             <div id="upload-account">
                 <p id="upload-auth-status" role="status">Checking Discord login…</p>
                 <a id="upload-discord-login" class="discord-sign-in" href="/auth/discord" hidden>
@@ -224,6 +226,7 @@
         <form id="sound-details-form">
             <h2 id="sound-details-title">Sound details</h2>
             <p id="sound-details-name"></p>
+            <p id="sound-created" class="details-help" hidden></p>
             <label for="sound-description">Description or source</label>
             <textarea id="sound-description" maxlength="2000" rows="5" placeholder="What is this sound? Where is it from?"></textarea>
             <label class="emoji-label" for="choose-sound-emoji">Emoji</label>
@@ -233,6 +236,7 @@
             <input id="sound-emoji" type="hidden">
             <p id="sound-emoji-help" class="details-help">Choose one emoji from the picker. Shown here immediately and used on the next upload to Discord.</p>
             <p class="details-help">Saved on the server and shared with everyone using this soundboard.</p>
+            <p id="sound-change-actions" class="details-help" hidden><a id="request-sound-rename" href="/requests#change-request">Request rename</a> · <a id="request-sound-delete" href="/requests#change-request">Request deletion</a></p>
             <p id="sound-details-error" role="alert"></p>
             <div class="details-actions">
                 <button id="close-sound-details" type="button">Cancel</button>

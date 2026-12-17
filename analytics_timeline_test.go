@@ -94,7 +94,7 @@ func TestTimeHistoryMigrationDoesNotBackfillTotals(t *testing.T) {
 	}
 	var version int
 	db.QueryRow("PRAGMA user_version").Scan(&version)
-	if version != 3 {
+	if version != 9 {
 		t.Fatal("schema not upgraded")
 	}
 }

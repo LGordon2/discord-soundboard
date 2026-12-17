@@ -154,7 +154,7 @@ func (a *uploadAuth) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.cookie(w, "soundboard_upload_oauth_state", state, 600)
-	if next := r.URL.Query().Get("next"); next == "/" || next == "/admin" || next == "/analytics" {
+	if next := r.URL.Query().Get("next"); next == "/" || next == "/admin" || next == "/analytics" || next == "/requests" {
 		a.cookie(w, "soundboard_upload_oauth_return", next, 600)
 	} else {
 		a.cookie(w, "soundboard_upload_oauth_return", "", -1)
@@ -230,7 +230,7 @@ func (a *uploadAuth) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	a.cookie(w, "soundboard_upload_session", token, 7*24*3600)
 	destination := "/?upload_login=success"
-	if next, err := r.Cookie("soundboard_upload_oauth_return"); err == nil && (next.Value == "/" || next.Value == "/admin" || next.Value == "/analytics") {
+	if next, err := r.Cookie("soundboard_upload_oauth_return"); err == nil && (next.Value == "/" || next.Value == "/admin" || next.Value == "/analytics" || next.Value == "/requests") {
 		destination = next.Value
 	}
 	a.cookie(w, "soundboard_upload_oauth_return", "", -1)

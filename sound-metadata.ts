@@ -1,6 +1,7 @@
+import { subscribeDiscordSession } from './discord-account';
 import { renderEmojiSelection } from './emoji-selection';
 import { isSingleEmojiValue, singleEmojiMessage } from './single-emoji';
-type SoundMetadata = { description: string; emoji_id?: string; emoji_name?: string };
+type SoundMetadata = { description: string; emoji_id?: string; emoji_name?: string; board_volume?: number; created_at?: string; created_at_estimated?: boolean };
 let metadata: Record<string, SoundMetadata> = Object.create(null);
 let onUpdate = () => {};
 let requestVersion = 0;
@@ -25,6 +26,8 @@ const applyMetadata = (value: unknown) => {
         if (!entry || typeof entry !== 'object' || typeof entry.description !== 'string') continue;
         next[name] = {
             description: entry.description,
+            ...(typeof entry.created_at === 'string' && Number.isFinite(Date.parse(entry.created_at)) ? {created_at: entry.created_at, created_at_estimated: entry.created_at_estimated === true} : {}),
+            ...(typeof entry.board_volume === 'number' && Number.isFinite(entry.board_volume) ? {board_volume: Math.max(0, Math.min(1, entry.board_volume))} : {}),
             ...(typeof entry.emoji_id === 'string' ? { emoji_id: entry.emoji_id } : {}),
             ...(typeof entry.emoji_name === 'string' ? { emoji_name: entry.emoji_name } : {}),
         };
@@ -65,6 +68,8 @@ export const decorateSoundMetadata = (root: ParentNode) => {
     for (const card of cards) {
         const name = card.getAttribute('data-soundname') || '';
         if (!name) continue;
+        const heading = card.querySelector('h5');
+        if (heading) heading.title = name;
         const entry = metadata[name];
         const descriptionText = entry?.description.trim() || '';
         card.classList.toggle('has-description', enabled && descriptionText.length > 0);
@@ -92,7 +97,6 @@ export const decorateSoundMetadata = (root: ParentNode) => {
             if (card.classList.contains('add-sound-component')) card.append(description);
             else header.after(description);
         }
-        const heading = card.querySelector('h5');
         if (heading && (entry?.emoji_id || entry?.emoji_name)) {
             const emoji = document.createElement('span');
             emoji.className = 'sound-emoji';
@@ -112,6 +116,8 @@ export const decorateSoundMetadata = (root: ParentNode) => {
 export const initSoundMetadata = (updated: () => void) => {
     onUpdate = updated;
     const dialog = document.getElementById('sound-details') as HTMLDialogElement | null;
+    const requestActions=document.getElementById('sound-change-actions');
+    subscribeDiscordSession(session=>{if(requestActions)requestActions.hidden=!session.user;});
     const form = document.getElementById('sound-details-form') as HTMLFormElement | null;
     const input = document.getElementById('sound-description') as HTMLTextAreaElement | null;
     const emojiInput = document.getElementById('sound-emoji') as HTMLInputElement | null;
@@ -172,6 +178,14 @@ export const initSoundMetadata = (updated: () => void) => {
         hidePicker();
         name = button.getAttribute('data-edit-description') || '';
         title.textContent = name;
+        const created = document.getElementById('sound-created');
+        const entry = metadata[name];
+        if (created) {
+            created.hidden = !entry?.created_at;
+            created.textContent = entry?.created_at ? `Uploaded ${entry.created_at_estimated ? 'around ' : ''}${new Intl.DateTimeFormat(undefined, {year: 'numeric', month: 'short', ...(entry.created_at_estimated ? {} : {day: 'numeric'})}).format(new Date(entry.created_at))}` : '';
+            created.title = entry?.created_at_estimated ? 'Estimated from the earliest matching audio file modification date.' : 'When this sound was first saved to the library.';
+        }
+        for(const kind of ['rename','delete']){const link=document.getElementById(`request-sound-${kind}`) as HTMLAnchorElement | null;if(link)link.href=`/requests?${new URLSearchParams({change:kind,sound:name})}#change-request`;}
         input.value = metadata[name]?.description || '';
         initialEmoji = metadata[name]?.emoji_id || metadata[name]?.emoji_name || '';
         emojiInput.value = initialEmoji;

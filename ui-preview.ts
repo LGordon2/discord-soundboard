@@ -3,7 +3,7 @@ import { decorateLibraryPreview } from './library-preview';
 import { createSoundSearch } from './sound-search';
 import { decorateSoundMetadata, getSoundMetadata } from './sound-metadata';
 
-const keys = { enabled: 'soundboard-ui-preview', favorites: 'soundboard-favorites', recent: 'soundboard-recent', search: 'soundboard-search', filter: 'soundboard-filter' };
+const keys = { legacy: 'soundboard-ui-legacy', favorites: 'soundboard-favorites', recent: 'soundboard-recent', search: 'soundboard-search', filter: 'soundboard-filter' };
 
 const read = (key: string): string | null => {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -131,9 +131,12 @@ export const recordRecentSound = (name: string) => {
 export const initUIPreview = () => {
     const theme = document.getElementById('soundboard-theme') as HTMLSelectElement | null;
     if (theme) {
-        theme.value = read('soundboard-theme') === 'materia' ? 'materia' : 'default';
+        const savedTheme = read('soundboard-theme');
+        theme.value = savedTheme === 'materia' || savedTheme === 'evangelion' ? savedTheme : 'default';
         const applyTheme = () => {
-            document.documentElement.classList.toggle('theme-materia', theme.value === 'materia');
+            for (const name of ['materia', 'evangelion']) {
+                document.documentElement.classList.toggle(`theme-${name}`, theme.value === name);
+            }
         };
         applyTheme();
         theme.addEventListener('change', () => {
@@ -245,8 +248,8 @@ export const initUIPreview = () => {
         }
     });
     document.addEventListener('focusin', syncKeyboardChoice);
-    enabled = read(keys.enabled) === 'true';
-    toggle.checked = enabled;
+    enabled = read(keys.legacy) !== 'true';
+    toggle.checked = !enabled;
     const apply = () => {
         document.documentElement.classList.toggle('ui-preview', enabled);
         document.body.classList.toggle('ui-preview', enabled);
@@ -254,8 +257,8 @@ export const initUIPreview = () => {
         syncLibraryPreview();
     };
     toggle.addEventListener('change', () => {
-        enabled = toggle.checked;
-        write(keys.enabled, String(enabled));
+        enabled = !toggle.checked;
+        write(keys.legacy, String(!enabled));
         apply();
     });
     document.getElementById('library-search')?.addEventListener('input', event => {

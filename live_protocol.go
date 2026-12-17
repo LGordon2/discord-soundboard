@@ -5,18 +5,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"strings"
+	"sync"
+
+	"github.com/gorilla/websocket"
 )
 
 type liveSlot struct {
-	Slot      int    `json:"slot"`
-	ID        string `json:"id,omitempty"`
-	Name      string `json:"name,omitempty"`
-	CanSend   bool   `json:"canSend,omitempty"`
-	CanSave   bool   `json:"canSave,omitempty"`
-	CanRemove bool   `json:"canRemove,omitempty"`
-	Username  string `json:"username,omitempty"`
-	Avatar    string `json:"avatar,omitempty"`
-	Guild     string `json:"guild,omitempty"`
+	Volume    float64 `json:"volume"`
+	Slot      int     `json:"slot"`
+	ID        string  `json:"id,omitempty"`
+	Name      string  `json:"name,omitempty"`
+	CanSend   bool    `json:"canSend,omitempty"`
+	CanSave   bool    `json:"canSave,omitempty"`
+	CanRemove bool    `json:"canRemove,omitempty"`
+	Username  string  `json:"username,omitempty"`
+	Avatar    string  `json:"avatar,omitempty"`
+	Guild     string  `json:"guild,omitempty"`
 }
 type liveFile struct {
 	Name string `json:"name"`
@@ -66,7 +71,8 @@ func legacyLiveFrame(data []byte) []byte {
 				if s.ID != "" {
 					button = deleteButton(s.ID, s.Guild, s.Username, s.Avatar, !s.CanRemove)
 				}
-				out.WriteString(soundCardComponent(s.Slot, s.ID, s.Name, s.CanSend, s.CanSave, s.CanRemove, button))
+				markup := soundCardComponent(s.Slot, s.ID, s.Name, s.CanSend, s.CanSave, s.CanRemove, button)
+				out.WriteString(strings.Replace(markup, "<div ", fmt.Sprintf(`<div data-volume="%g" `, s.Volume), 1))
 			}
 			if event.Full {
 				out.WriteString(`</div>`)
@@ -136,4 +142,50 @@ func compactLiveFrame(data []byte) []byte {
 		out.WriteByte('\n')
 	}
 	return out.Bytes()
+}
+
+type liveProtocol int
+
+const (
+	protocolLegacy liveProtocol = iota
+	protocolJSON
+	protocolCompact
+	liveProtocolCount
+)
+
+func requestedLiveProtocol(format, version string) liveProtocol {
+	switch {
+	case format != "json":
+		return protocolLegacy
+	case version == "2":
+		return protocolCompact
+	default:
+		return protocolJSON
+	}
+}
+
+// outboundFrame is shared by every client a message is broadcast to. Each
+// protocol conversion runs once, and the PreparedMessage caches the deflated
+// bytes, so N viewers cost one encode/compress rather than N.
+type outboundFrame struct {
+	data     []byte
+	once     [liveProtocolCount]sync.Once
+	prepared [liveProtocolCount]*websocket.PreparedMessage
+	err      [liveProtocolCount]error
+}
+
+func newOutboundFrame(data []byte) *outboundFrame { return &outboundFrame{data: data} }
+
+func (f *outboundFrame) message(protocol liveProtocol) (*websocket.PreparedMessage, error) {
+	f.once[protocol].Do(func() {
+		payload := f.data
+		switch protocol {
+		case protocolLegacy:
+			payload = legacyLiveFrame(f.data)
+		case protocolCompact:
+			payload = compactLiveFrame(f.data)
+		}
+		f.prepared[protocol], f.err[protocol] = websocket.NewPreparedMessage(websocket.TextMessage, payload)
+	})
+	return f.prepared[protocol], f.err[protocol]
 }
