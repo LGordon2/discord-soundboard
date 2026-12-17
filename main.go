@@ -243,9 +243,10 @@ func main() {
 
 	http.Handle("/analytics/play", analyticsRoutes)
 
-	msgUpdates := make(chan []byte, 100)
-	sharedSwitches := newSharedSwitches(20*time.Second, func(frame []byte) { msgUpdates <- frame })
-	publishMetadata := func() { msgUpdates <- liveFrame(liveEvent{Type: "metadata"}) }
+	msgUpdates := make(chan *outboundFrame, 100)
+	broadcast := func(data []byte) { msgUpdates <- newOutboundFrame(data) }
+	sharedSwitches := newSharedSwitches(20*time.Second, broadcast)
+	publishMetadata := func() { broadcast(liveFrame(liveEvent{Type: "metadata"})) }
 	http.Handle("/sound-metadata", soundMetadataHandler(metadata, func(name string) bool {
 		if name == "" {
 			return false
@@ -299,12 +300,7 @@ func main() {
 		soundsMu.RUnlock()
 		return event
 	}
-	latestSoundUpdate := func(newSounds []SoundboardSoundWithOrdinal, wholeBoard bool) bytes.Buffer {
-		var buf bytes.Buffer
-		buf.Write(liveFrame(boardEvent(newSounds, wholeBoard)))
-		return buf
-	}
-	updateStoredSounds := func(soundsWithOrdinal []SoundboardSoundWithOrdinal) *bytes.Buffer {
+	librarySnapshot := func(soundsWithOrdinal []SoundboardSoundWithOrdinal) liveEvent {
 		event := boardEvent(soundsWithOrdinal, true)
 		snapshot := library.Load()
 		files := make([]liveFile, 0, len(snapshot.files))
@@ -313,9 +309,7 @@ func main() {
 			files = append(files, liveFile{Name: strings.TrimSuffix(file, ext), Ext: ext})
 		}
 		event.Library = &files
-		var buf bytes.Buffer
-		buf.Write(liveFrame(event))
-		return &buf
+		return event
 	}
 
 	allowlistFile := os.Getenv("UPLOAD_ALLOWLIST_FILE")
@@ -375,9 +369,7 @@ func main() {
 			current = append(current, SoundboardSoundWithOrdinal{SoundboardSound: sound, ordinal: slot})
 		}
 		soundsMu.RUnlock()
-		frame := updateStoredSounds(current)
-		frame.Write(liveFrame(liveEvent{Type: "metadata"}))
-		msgUpdates <- frame.Bytes()
+		msgUpdates <- newSnapshotFrame(librarySnapshot(current), liveFrame(liveEvent{Type: "metadata"}))
 	}}
 	http.Handle("/admin", adminRoutes)
 	requestRoutes.admin = adminRoutes
@@ -390,22 +382,18 @@ func main() {
 			current = append(current, SoundboardSoundWithOrdinal{SoundboardSound: sound, ordinal: slot})
 		}
 		soundsMu.RUnlock()
-		frame := updateStoredSounds(current)
-		frame.Write(liveFrame(liveEvent{Type: "metadata"}))
-		msgUpdates <- frame.Bytes()
+		msgUpdates <- newSnapshotFrame(librarySnapshot(current), liveFrame(liveEvent{Type: "metadata"}))
 	}})
 
 	go func() {
 		for newSounds := range soundUpdates {
-			buf := latestSoundUpdate(newSounds, false)
+			board := liveFrame(boardEvent(newSounds, false))
 			sharedSwitches.Resolve(newSounds)
-			buf.Write(sharedSwitches.Frame())
-			msgUpdates <- buf.Bytes()
+			broadcast(append(board, sharedSwitches.Frame()...))
 		}
 	}()
 	go func() {
-		for msgUpdate := range msgUpdates {
-			frame := newOutboundFrame(msgUpdate)
+		for frame := range msgUpdates {
 			mu.RLock()
 			for _, c := range clients {
 				select {
@@ -517,8 +505,7 @@ func main() {
 				soundboardSound,
 			}
 		}
-		msgUpdates <- updateStoredSounds(soundsWithOrdinal).Bytes()
-		publishMetadata()
+		msgUpdates <- newSnapshotFrame(librarySnapshot(soundsWithOrdinal), liveFrame(liveEvent{Type: "metadata"}))
 
 		return nil
 	}
@@ -589,10 +576,9 @@ func main() {
 		}()
 		// One complete snapshot preserves the reserved layout and avoids an
 		// intermediate empty board or per-card replacement work on connection.
-		initial := updateStoredSounds(soundsWithOrdinal)
+		initial := librarySnapshot(soundsWithOrdinal)
 		initialSwitches := sharedSwitches.Frame()
-		initial.Write(initialSwitches)
-		soundChan <- newOutboundFrame(initial.Bytes())
+		soundChan <- newSnapshotFrame(initial, initialSwitches)
 
 		mu.Lock()
 		clients[c] = soundChan
@@ -603,7 +589,7 @@ func main() {
 			soundChan <- newOutboundFrame(current)
 		}
 
-		msgUpdates <- liveFrame(liveEvent{Type: "viewers", Count: clientCount})
+		broadcast(liveFrame(liveEvent{Type: "viewers", Count: clientCount}))
 
 		for {
 			_, _, err := c.ReadMessage()
@@ -622,18 +608,13 @@ func main() {
 		close(soundChan)
 		<-waitChan
 
-		msgUpdates <- liveFrame(liveEvent{Type: "viewers", Count: clientCount})
+		broadcast(liveFrame(liveEvent{Type: "viewers", Count: clientCount}))
 	})
 	staticFiles := staticHandler("./dist", func() [soundboardSoundCount]bool {
 		soundsMu.RLock()
 		current := sounds
 		soundsMu.RUnlock()
-		details := metadata.Snapshot()
-		var described [soundboardSoundCount]bool
-		for slot, sound := range current {
-			described[slot] = strings.TrimSpace(details[sound.Name].Description) != ""
-		}
-		return described
+		return metadata.boardDescriptions(current)
 	})
 	http.Handle("/", staticFiles)
 

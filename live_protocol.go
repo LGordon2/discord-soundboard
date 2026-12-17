@@ -41,7 +41,7 @@ type liveEvent struct {
 
 // Newline-delimited events allow a board update and its loading-state completion
 // to travel in one WebSocket message and be applied atomically by the client.
-func liveFrame(event liveEvent) []byte {
+func liveFrame(event any) []byte {
 	data, err := json.Marshal(event)
 	if err != nil {
 		panic(err)
@@ -104,44 +104,21 @@ func legacyLiveFrame(data []byte) []byte {
 	return out.Bytes()
 }
 
-// Version 2 packs the large library as [name, extension] tuples. Leave small
-// live events untouched, and retain object entries for version 1 clients.
-func compactLiveFrame(data []byte) []byte {
-	if !bytes.Contains(data, []byte(`"library":`)) {
-		return data
+// Encode the tuple format from the same snapshot as v1. The outer field
+// overrides liveEvent.Library without re-parsing a serialized object list.
+func compactSnapshot(event liveEvent) []byte {
+	if event.Library == nil {
+		return liveFrame(event)
 	}
-	var out bytes.Buffer
-	for _, line := range bytes.Split(data, []byte{'\n'}) {
-		if len(line) == 0 {
-			continue
-		}
-		var event map[string]json.RawMessage
-		if err := json.Unmarshal(line, &event); err != nil {
-			panic(err)
-		}
-		if library, ok := event["library"]; ok {
-			var files []liveFile
-			if err := json.Unmarshal(library, &files); err != nil {
-				panic(err)
-			}
-			tuples := make([][2]string, 0, len(files))
-			for _, file := range files {
-				tuples = append(tuples, [2]string{file.Name, file.Ext})
-			}
-			packed, err := json.Marshal(tuples)
-			if err != nil {
-				panic(err)
-			}
-			event["library"] = packed
-			line, err = json.Marshal(event)
-			if err != nil {
-				panic(err)
-			}
-		}
-		out.Write(line)
-		out.WriteByte('\n')
+	files := *event.Library
+	tuples := make([][2]string, len(files))
+	for i, file := range files {
+		tuples[i] = [2]string{file.Name, file.Ext}
 	}
-	return out.Bytes()
+	return liveFrame(struct {
+		liveEvent
+		Library [][2]string `json:"library"`
+	}{event, tuples})
 }
 
 type liveProtocol int
@@ -168,6 +145,7 @@ func requestedLiveProtocol(format, version string) liveProtocol {
 // protocol conversion runs once, and the PreparedMessage caches the deflated
 // bytes, so N viewers cost one encode/compress rather than N.
 type outboundFrame struct {
+	snapshot *liveEvent // immutable, encoded only for protocols with viewers
 	data     []byte
 	once     [liveProtocolCount]sync.Once
 	prepared [liveProtocolCount]*websocket.PreparedMessage
@@ -176,15 +154,28 @@ type outboundFrame struct {
 
 func newOutboundFrame(data []byte) *outboundFrame { return &outboundFrame{data: data} }
 
+// Keep the switch or metadata update in the same message as the library.
+func newSnapshotFrame(snapshot liveEvent, trailing []byte) *outboundFrame {
+	return &outboundFrame{snapshot: &snapshot, data: trailing}
+}
+
+func (f *outboundFrame) payload(protocol liveProtocol) []byte {
+	data := f.data
+	if f.snapshot != nil {
+		if protocol == protocolCompact {
+			return append(compactSnapshot(*f.snapshot), data...)
+		}
+		data = append(liveFrame(*f.snapshot), data...)
+	}
+	if protocol == protocolLegacy {
+		return legacyLiveFrame(data)
+	}
+	return data
+}
+
 func (f *outboundFrame) message(protocol liveProtocol) (*websocket.PreparedMessage, error) {
 	f.once[protocol].Do(func() {
-		payload := f.data
-		switch protocol {
-		case protocolLegacy:
-			payload = legacyLiveFrame(f.data)
-		case protocolCompact:
-			payload = compactLiveFrame(f.data)
-		}
+		payload := f.payload(protocol)
 		f.prepared[protocol], f.err[protocol] = websocket.NewPreparedMessage(websocket.TextMessage, payload)
 	})
 	return f.prepared[protocol], f.err[protocol]

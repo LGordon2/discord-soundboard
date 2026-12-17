@@ -1,6 +1,6 @@
 import { isSwitching, isSoundSwitching, switchSound } from './swap-feedback';
 import { decorateLibraryPreview } from './library-preview';
-import { createSoundSearch } from './sound-search';
+import { createSoundSearch, indexSound } from './sound-search';
 import { decorateSoundMetadata, getSoundMetadata } from './sound-metadata';
 
 const keys = { legacy: 'soundboard-ui-legacy', favorites: 'soundboard-favorites', recent: 'soundboard-recent', search: 'soundboard-search', filter: 'soundboard-filter' };
@@ -24,24 +24,43 @@ let filter = 'all';
 let query = '';
 let enabled = false;
 
-let keyboardCards: HTMLElement[] = [];
-let keyboardChoice = '';
-const filenameOf = (card: HTMLElement) => (card.getAttribute('data-soundname') || '') + (card.getAttribute('data-soundext') || '');
-const keyboardResults = () => keyboardCards.filter(card => card.isConnected && !card.hidden && !card.classList.contains('hidden'))
-    .sort((a, b) => filter === 'recent' ? Number(a.style.order) - Number(b.style.order) : 0);
-const syncKeyboardChoice = () => {
-    const cards = keyboardResults();
-    const selected = cards.find(card => filenameOf(card) === keyboardChoice) || cards[0];
-    keyboardChoice = selected ? filenameOf(selected) : '';
-    for (const card of keyboardCards) card.classList.toggle('keyboard-selected', enabled && card === selected);
-    const status = document.getElementById('keyboard-selection');
-    if (status) {
-        const ready = document.activeElement?.id === 'playable-sounds';
-        status.classList.toggle('board-send-ready', ready);
-        const message = enabled && ready ? 'Ready to send · Q W E R / A S D F' : enabled && selected ? `Selected: ${selected.getAttribute('data-soundname')}. Shift + Q W E R / A S D F replaces that slot.` : '';
-        if (status.textContent !== message) status.textContent = message;
+type LibraryCard = {
+    card: HTMLElement;
+    name: string;
+    filename: string;
+    available: boolean;
+    matches: boolean;
+    order: number;
+    search?: ReturnType<typeof indexSound>;
+};
+
+const library = new Map<HTMLElement, LibraryCard>();
+let selected: LibraryCard | undefined;
+let results: LibraryCard[] | undefined;
+const keyboardResults = () => {
+    if (!results) {
+        results = Array.from(library.values()).filter(item => item.available && item.matches);
+        if (filter === 'recent') results.sort((a, b) => a.order - b.order);
     }
-    return selected;
+    return results;
+};
+
+const syncKeyboardStatus = () => {
+    const status = document.getElementById('keyboard-selection');
+    if (!status) return;
+    const ready = document.activeElement?.id === 'playable-sounds';
+    status.classList.toggle('board-send-ready', ready);
+    const message = enabled && ready ? 'Ready to send · Q W E R / A S D F' : enabled && selected ? `Selected: ${selected.name}. Shift + Q W E R / A S D F replaces that slot.` : '';
+    if (status.textContent !== message) status.textContent = message;
+};
+
+const selectCard = (next: LibraryCard | undefined) => {
+    if (selected !== next) {
+        selected?.card.classList.remove('keyboard-selected');
+        selected = next;
+        selected?.card.classList.add('keyboard-selected');
+    }
+    syncKeyboardStatus();
 };
 
 const updateFavorite = (button: HTMLButtonElement, filename: string) => {
@@ -55,7 +74,6 @@ const updateFavorite = (button: HTMLButtonElement, filename: string) => {
 
 let availableCount = 0;
 let visibleCount = 0;
-const countedCards = new WeakMap<HTMLElement, {available: boolean; visible: boolean}>();
 const showLibraryCounts = () => {
     const count = document.getElementById('library-count');
     const loading = document.getElementById('storedsounds')?.getAttribute('aria-busy') === 'true';
@@ -68,26 +86,61 @@ const showLibraryCounts = () => {
 // Availability changes leave search, favorites, metadata and ordering intact.
 // Adjust the cached counts using only cards whose uploaded status changed.
 export const syncLibraryAvailability = (cards: HTMLElement[]) => {
+    if (!cards.length) return;
     for (const card of cards) {
-        const previous = countedCards.get(card);
-        if (!previous) { syncLibraryPreview(); return; }
+        const item = library.get(card);
+        if (!item) { syncLibraryPreview(); return; }
         const available = !card.classList.contains('hidden');
-        const visible = available && !card.hidden;
-        availableCount += Number(available) - Number(previous.available);
-        visibleCount += Number(visible) - Number(previous.visible);
-        countedCards.set(card, {available, visible});
+        const delta = Number(available) - Number(item.available);
+        availableCount += delta;
+        if (item.matches) visibleCount += delta;
+        item.available = available;
     }
+    results = undefined;
     showLibraryCounts();
-    syncKeyboardChoice();
+    if (enabled && !selected?.available) selectCard(keyboardResults()[0]);
 };
 
-export const syncLibraryPreview = () => {
+const filterLibrary = (preferred = selected?.filename) => {
     const matchesSearch = createSoundSearch(query);
-    let visible = 0;
-    let available = 0;
-    keyboardCards = [];
+    results = undefined;
+    availableCount = visibleCount = 0;
+    let next: LibraryCard | undefined;
+    for (const item of library.values()) {
+        const { card, name, filename } = item;
+        const order = enabled && filter === 'recent' ? recent.indexOf(name) : -1;
+        if (order !== item.order) {
+            if (order < 0) card.style.removeProperty('order');
+            else card.style.order = String(order);
+            item.order = order;
+        }
+        let matches = !enabled || ((filter !== 'favorites' || favorites.has(filename)) &&
+            (filter !== 'recent' || order >= 0));
+        if (matches && enabled && query) {
+            const description = getSoundMetadata(name)?.description || '';
+            if (item.search?.description !== description) item.search = indexSound(name, description);
+            matches = matchesSearch(item.search);
+        }
+        if (item.matches !== matches) card.hidden = !matches;
+        item.matches = matches;
+        if (!item.available) continue;
+        availableCount++;
+        if (!matches) continue;
+        visibleCount++;
+        if (filename === preferred) next = item;
+    }
+    showLibraryCounts();
+    selectCard(enabled ? next || keyboardResults()[0] : undefined);
+};
+
+export const refreshLibrarySearch = () => {
+    if (enabled && query) filterLibrary();
+};
+
+// Rebuild controls and the index only on a new library or layout change.
+export const syncLibraryPreview = () => {
+    library.clear();
     document.querySelectorAll<HTMLElement>('#storedsounds .add-sound-component').forEach(card => {
-        keyboardCards.push(card);
         decorateLibraryPreview(card);
         const name = card.getAttribute('data-soundname') || '';
         const filename = name + (card.getAttribute('data-soundext') || '');
@@ -101,31 +154,18 @@ export const syncLibraryPreview = () => {
         }
         if (enabled && favorite) updateFavorite(favorite, filename);
         if (!enabled) favorite?.remove();
-        const recentIndex = recent.indexOf(name);
-        const matches = matchesSearch(name, getSoundMetadata(name)?.description || '') &&
-            (filter !== 'favorites' || favorites.has(filename)) &&
-            (filter !== 'recent' || recentIndex >= 0);
-        card.hidden = enabled && !matches;
-        if (enabled && filter === 'recent') card.style.order = String(recentIndex);
-        else card.style.removeProperty('order');
-        const isAvailable = !card.classList.contains('hidden');
-        const isVisible = isAvailable && !card.hidden;
-        countedCards.set(card, {available: isAvailable, visible: isVisible});
-        if (isAvailable) available++;
-        if (isVisible) visible++;
+        card.classList.remove('keyboard-selected');
+        card.style.removeProperty('order');
+        library.set(card, { card, name, filename, available: !card.classList.contains('hidden'), matches: !card.hidden, order: -1 });
     });
-    decorateSoundMetadata(document);
-    availableCount = available;
-    visibleCount = visible;
-    showLibraryCounts();
-    syncKeyboardChoice();
+    filterLibrary();
 };
 
 export const recordRecentSound = (name: string) => {
     if (!enabled || !name) return;
     recent = [name, ...recent.filter(item => item !== name)].slice(0, 24);
     write(keys.recent, JSON.stringify(recent));
-    if (enabled && filter === 'recent') syncLibraryPreview();
+    if (filter === 'recent') filterLibrary();
 };
 
 export const initUIPreview = () => {
@@ -197,7 +237,7 @@ export const initUIPreview = () => {
             if (board) {
                 board.setAttribute('tabindex', '-1');
                 board.focus({preventScroll: true});
-                syncKeyboardChoice();
+                syncKeyboardStatus();
             }
             return;
         }
@@ -206,11 +246,11 @@ export const initUIPreview = () => {
             if (event.key.length !== 1 || slotIndex < 0 || (target !== search &&
                 target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))) return;
             event.preventDefault();
-            const source = syncKeyboardChoice();
+            const source = selected?.card;
             const slot = document.getElementById(`soundboard-${slotIndex}`);
             const name = source?.getAttribute('data-soundname');
             const extension = source?.getAttribute('data-soundext');
-            if (slot && source && name && extension && slot.classList.contains('droppable') &&
+            if (slot && source?.isConnected && name && extension && slot.classList.contains('droppable') &&
                 !slot.hidden && !slot.classList.contains('slot-unavailable') && !slot.closest('[inert]') &&
                 !isSwitching(slot.id) && !isSoundSwitching(name) && !source.closest('[inert]')) {
                 void switchSound(slot, name, extension);
@@ -221,10 +261,10 @@ export const initUIPreview = () => {
             const cards = keyboardResults();
             if (!cards.length) return;
             event.preventDefault();
-            const index = cards.findIndex(card => filenameOf(card) === keyboardChoice);
+            const index = selected ? cards.indexOf(selected) : -1;
             const next = Math.max(0, Math.min(cards.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
-            keyboardChoice = filenameOf(cards[next]!);
-            syncKeyboardChoice()?.scrollIntoView?.({block: 'nearest'});
+            selectCard(cards[next]);
+            selected?.card.scrollIntoView?.({block: 'nearest'});
             return;
         }
         if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
@@ -247,13 +287,14 @@ export const initUIPreview = () => {
             if (button) { event.preventDefault(); button.click(); }
         }
     });
-    document.addEventListener('focusin', syncKeyboardChoice);
+    document.addEventListener('focusin', syncKeyboardStatus);
     enabled = read(keys.legacy) !== 'true';
     toggle.checked = !enabled;
     const apply = () => {
         document.documentElement.classList.toggle('ui-preview', enabled);
         document.body.classList.toggle('ui-preview', enabled);
         tools.hidden = !enabled;
+        decorateSoundMetadata(document);
         syncLibraryPreview();
     };
     toggle.addEventListener('change', () => {
@@ -263,10 +304,9 @@ export const initUIPreview = () => {
     });
     document.getElementById('library-search')?.addEventListener('input', event => {
         const value = (event.target as HTMLInputElement).value.slice(0, 120);
-        keyboardChoice = '';
         query = value.trim().toLocaleLowerCase();
         write(keys.search, value);
-        syncLibraryPreview();
+        filterLibrary('');
     });
     document.addEventListener('click', event => {
         if (!enabled || !(event.target instanceof Element)) return;
@@ -276,7 +316,8 @@ export const initUIPreview = () => {
             if (favorites.has(filename)) favorites.delete(filename);
             else if (favorites.size < 500) favorites.add(filename);
             write(keys.favorites, JSON.stringify([...favorites]));
-            syncLibraryPreview();
+            updateFavorite(favorite, filename);
+            if (filter === 'favorites') filterLibrary();
         }
         const choice = event.target.closest<HTMLButtonElement>('[data-library-filter]');
         if (choice) {
@@ -285,7 +326,7 @@ export const initUIPreview = () => {
             document.querySelectorAll('[data-library-filter]').forEach(button => {
                 button.setAttribute('aria-pressed', String(button === choice));
             });
-            syncLibraryPreview();
+            filterLibrary();
         }
     });
     apply();

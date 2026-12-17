@@ -103,6 +103,31 @@ globalThis.fetch=async(url,options)=>{
 };
 const bundle=html.match(/src="\/assets\/([^\"]+\.js)"/)[1];
 await import(pathToFileURL(join(dist, 'assets', bundle)).href);
+
+// Run separately so timing variability never affects the regression suite.
+if (process.argv.includes('--bench-library')) {
+    await new Promise(setImmediate);
+    const wire = event => socket.onmessage({data: JSON.stringify(event) + '\n'});
+    const library = Array.from({length: 600}, (_, i) => [`Café cartoon quote ${i}`, '.ogg']);
+    savedMetadata = Object.fromEntries(library.map(([name], i) => [name, {description: `Funny sound clip from a TV show ${i}`}]));
+    wire({type: 'metadata'});
+    await new Promise(setImmediate);
+    wire({type: 'board', slots: [], hidden: [], hasEmpty: true, library});
+    assert.equal(document.querySelectorAll('[data-favorite]').length, library.length);
+    const search = document.getElementById('library-search');
+    const queries = ['c', 'ca', 'caf', 'cafe', 'carton', 'funny 2', 'nothere', ''];
+    const times = [];
+    for (let i = 0; i < 45; i++) {
+        search.value = queries[i % queries.length];
+        const start = performance.now();
+        search.dispatchEvent(new window.Event('input'));
+        if (i >= 5) times.push(performance.now() - start);
+    }
+    times.sort((a, b) => a - b);
+    console.log(`600 sounds, 40 inputs, median ${((times[19] + times[20]) / 2).toFixed(2)} ms, p90 ${times[35].toFixed(2)} ms`);
+    process.exit(0);
+}
+
 assert.equal(socket.url,'wss://discord-soundboard.lewgordon.com/ws?format=json&v=2');
 assert.ok(document.getElementById('initial-card-layout'),'keep initial sizing until board data arrives');
 assert.equal(document.querySelectorAll('#playable-sounds .card-placeholder').length,8);
@@ -168,6 +193,7 @@ socket.onmessage({data:'<div id="soundboard-1" class="sound-card droppable" data
 document.getElementById('soundboard-0').setAttribute('data-volume','0.3');
 await click('[data-action="preview"]');
 const preview=audios.at(-1);
+assert.equal(preview.paused,false,'start board previews within the user gesture');
 assert.equal(preview.volume,0.3,'board preview uses Discord volume');
 preview.duration=4;preview.currentTime=1;
 preview.emit('canplaythrough');
@@ -178,6 +204,8 @@ assert.equal(calls.length,5);
 assert.equal(calls[4].url,'/analytics/play');
 assert.deepEqual(JSON.parse(calls[4].body),{soundID:'123'});
 assert.equal(calls[4].keepalive,true);
+let retiredPauses=0;
+preview.pause=()=>retiredPauses++;
 const beforeOptOut=audios.length;
 socket.onmessage({data:'<div id="playsound" data-play-sound="123"></div>'});
 assert.equal(audios.length,beforeOptOut,'autoplay opt-out should not download audio');
@@ -185,7 +213,13 @@ const autoplayToggle=document.getElementById('play-send-sounds-checkbox');
 autoplayToggle.checked=true;
 autoplayToggle.dispatchEvent(new window.Event('change'));
 socket.onmessage({data:'<div id="playsound" data-play-sound="123"></div>'});
+assert.equal(retiredPauses,0,'finished audio is removed from the playback map');
+const superseded=audios.at(-1);
+socket.onmessage({data:'<div id="playsound" data-play-sound="123"></div>'});
+superseded.emit('canplaythrough');
+assert.equal(superseded.paused,true,'superseded echoes cannot start late');
 audios.at(-1).emit('canplaythrough');
+assert.equal(audios.at(-1).paused,false,'current echo plays');
 assert.equal(calls.length,5,'automatic playback must not count as a preview');
 const muteToggle=document.getElementById('mute-sounds-checkbox');
 muteToggle.checked=true;
@@ -194,7 +228,7 @@ const beforeMuted=audios.length;
 socket.onmessage({data:'<div id="playsound" data-play-sound="123"></div>'});
 assert.equal(audios.length,beforeMuted,'muted clients should not download automatic audio');
 await click('[data-action="preview"]');
-audios.at(-1).emit('canplaythrough');
+assert.equal(audios.length,beforeMuted,'muted previews should not download audio');
 assert.equal(calls.length,5,'muted playback must not count as a preview');
 const stored=document.querySelector('.add-sound-component');
 stored.dispatchEvent(new window.Event('dragstart',{bubbles:true}));
@@ -377,10 +411,18 @@ savedMetadata['Next & Name']=boardDetails;
 socket.onmessage({data:'<div id="soundmetadata" data-refresh="true"></div>'});
 await new Promise(setImmediate);
 assert.equal(document.getElementById('soundboard-0').classList.contains('has-description'),true);
+const unchangedDetails=document.querySelector('#storedsounds [data-soundname="Next & Name"] [data-edit-description]');
+search.value='browser';
+search.dispatchEvent(new window.Event('input'));
+assert.equal(document.querySelector('[data-soundname="Funny"]').hidden,true);
 savedMetadata.Funny.description='Updated in another browser';
 socket.onmessage({data:'<div id="soundmetadata" data-refresh="true"></div>'});
 await new Promise(setImmediate);
 assert.equal(document.querySelector('[data-soundname="Funny"] .sound-description').textContent,'Updated in another browser');
+assert.equal(document.querySelector('[data-soundname="Funny"]').hidden,false,'live descriptions refresh an active search');
+assert.equal(document.querySelector('#storedsounds [data-soundname="Next & Name"] [data-edit-description]'),unchangedDetails,'unmodified controls survive a metadata refresh');
+search.value='';
+search.dispatchEvent(new window.Event('input'));
 // Board capacity updates must disable Add, not the new favorite button.
 socket.onmessage({data:'<div id="addsoundscript" data-hidden-sounds="[&quot;Live&quot;]" data-has-empty="false"></div>'});
 assert.equal(document.querySelector('[data-action="add"]').disabled,true);
@@ -482,6 +524,7 @@ await new Promise(resolve=>setTimeout(resolve,0));
 assert.ok(metadataCalls.length>beforeJSONMetadata);
 console.log('PASS: JSON library snapshot, availability, and metadata invalidation');
 // Ordinary slot/loading events must not rescan or redecorate the full library.
+previewToggle.checked=false;previewToggle.dispatchEvent(new window.Event('change'));
 const libraryNode=document.getElementById('storedsounds');
 const originalDocumentQuery=document.querySelectorAll;
 const originalLibraryQuery=libraryNode.querySelectorAll;
@@ -498,7 +541,18 @@ try {
  wire({type:'switches',switches:{epoch:'targeted',version:2,pending:[]}});
  assert.equal(libraryNode.querySelector('[data-soundname="JSON & library <sound>"] button[data-action="add"]').hasAttribute('aria-busy'),false);
  assert.equal(fullLibraryScans,0,'availability/loading deltas should use indexed cards and cached counts');
+ search.value='JSON';
+ search.dispatchEvent(new window.Event('input'));
+ assert.equal(document.getElementById('library-count').textContent,'1 of 1 available sounds');
+ wire({type:'board',slots:[],hidden:['JSON & library <sound>'],hasEmpty:true});
+ assert.equal(document.getElementById('library-count').textContent,'0 of 1 available sounds');
+ assert.equal(libraryNode.querySelector('.keyboard-selected'),null);
+ search.value='';
+ search.dispatchEvent(new window.Event('input'));
+ assert.equal(libraryNode.querySelector('.keyboard-selected').getAttribute('data-soundname'),'Already uploaded');
+ assert.equal(fullLibraryScans,0,'typing searches cached cards without querying the full library');
 } finally {document.querySelectorAll=originalDocumentQuery;libraryNode.querySelectorAll=originalLibraryQuery;}
+previewToggle.checked=true;previewToggle.dispatchEvent(new window.Event('change'));
 // Replacing the library must invalidate the index, including same-name formats.
 wire({type:'board',slots:[],hidden:['Variant'],hasEmpty:true,library:[{name:'Variant',ext:'.ogg'},{name:'Variant',ext:'.mp3'},{name:'Other',ext:'.ogg'}]});
 assert.equal(document.getElementById('library-count').textContent,'1 of 1 available sounds');

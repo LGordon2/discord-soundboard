@@ -212,3 +212,48 @@ Raspberry Pi (421-file library; 600-file snapshot to compressed clients):
 | Add one sound to library | 143 ms, 82.8 MB alloc | 0.39 ms, 0.24 MB |
 | Snapshot to 1 viewer | 4.0 ms | 4.1 ms |
 | Snapshot to 10 viewers | 38.7 ms, 2.8 MB alloc | 4.6 ms, 0.36 MB |
+
+## Library search, previews and snapshot delivery
+
+The client now builds its card index when the library or UI layout changes.
+Search lazily caches normalized text and tokens per card, checks for changed
+descriptions, and reuses one edit-distance row per query. Filtering only writes
+changed visibility and ordering. Keyboard navigation reuses the matching cards
+until a filter or availability change. Metadata refreshes preserve controls on
+cards with unchanged descriptions and emoji.
+
+Manual board previews call play during the tap. Muted previews skip audio
+creation. The playback map releases paused, ended and failed audio, and a late
+event from a superseded sound cannot restart it.
+
+The server encodes the compact library directly from the snapshot when the
+first v2 viewer needs it. Older viewers still receive object JSON or HTML.
+Switch and metadata events stay in the same message as the snapshot. Initial
+layout reads eight descriptions under a read lock, avoiding a copy of the
+entire metadata and volume maps on each home page request.
+
+Local ARM64 results for a synthetic 600-sound library
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Median search input | 114.90 ms | 17.85 ms |
+| 90th percentile search input | 134.46 ms | 20.90 ms |
+| Compressed snapshot to one viewer | 4.92 ms | 0.78 ms |
+| Allocated bytes per snapshot | 403,122 | 120,865 |
+| Allocations per snapshot | 1,285 | 27 |
+
+Search uses the production bundle with Node 24 and LinkeDOM, five warmup
+inputs and 40 timed inputs. This measures synchronous event handling and DOM
+work. Browser layout, paint and Discord API latency are outside the test.
+Snapshot figures are medians of three Go benchmark runs over loopback. The
+original benchmark starts with v1 JSON already encoded. The updated benchmark
+starts with the Go snapshot and includes direct v2 encoding.
+
+Run against a staged client build to avoid overwriting the service's dist directory.
+
+```sh
+stage=$(mktemp -d)
+pnpm exec vite build --outDir "$stage/dist"
+CLIENT_DIST="$stage/dist" node scripts/test-client.mjs --bench-library
+go test -run '^$' -bench 'BenchmarkBroadcastSnapshot/shared/clients=1$' -benchtime=500ms -count=3 -benchmem .
+```

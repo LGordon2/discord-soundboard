@@ -129,6 +129,17 @@ func (m *SoundMetadataStore) Snapshot() map[string]SoundMetadata {
 	return m.snapshotLocked()
 }
 
+// Initial layout only needs the descriptions of the eight visible slots.
+func (m *SoundMetadataStore) boardDescriptions(board [soundboardSoundCount]SoundboardSound) [soundboardSoundCount]bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var described [soundboardSoundCount]bool
+	for slot, sound := range board {
+		described[slot] = strings.TrimSpace(m.data.Sounds[sound.Name].Description) != ""
+	}
+	return described
+}
+
 // Cache the representation until metadata changes. The content hash remains
 // stable across process restarts and is tied to the exact bytes served.
 func (m *SoundMetadataStore) representation() ([]byte, string) {

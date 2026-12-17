@@ -395,3 +395,20 @@ func TestBoardVolumeInMetadataAndDiscordUpload(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardDescriptionsTrackOnlyCurrentSlots(t *testing.T) {
+	store := &SoundMetadataStore{data: soundMetadataFile{Sounds: map[string]SoundMetadata{
+		"described": {Description: "Some detail"},
+		"blank":     {Description: "  "},
+		"off board": {Description: "Not uploaded"},
+	}}, dirty: make(map[string]uint64)}
+	board := [soundboardSoundCount]SoundboardSound{1: {Name: "described"}, 3: {Name: "blank"}}
+	if got := store.boardDescriptions(board); got != [soundboardSoundCount]bool{1: true} {
+		t.Fatalf("initial layout: %v", got)
+	}
+	store.SetDescription("described", "")
+	store.SetDescription("blank", "New description")
+	if got := store.boardDescriptions(board); got != [soundboardSoundCount]bool{3: true} {
+		t.Fatalf("stale layout after edit: %v", got)
+	}
+}

@@ -93,8 +93,10 @@ func TestTimeHistoryMigrationDoesNotBackfillTotals(t *testing.T) {
 		t.Fatal("migration lost totals or fabricated history")
 	}
 	var version int
-	db.QueryRow("PRAGMA user_version").Scan(&version)
-	if version != 9 {
-		t.Fatal("schema not upgraded")
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 10 {
+		t.Fatalf("expected schema 10 after migration, got %d", version)
 	}
 }

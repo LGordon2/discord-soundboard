@@ -51,7 +51,7 @@ func BenchmarkLibraryAddSound(b *testing.B) {
 	})
 }
 
-func benchmarkSnapshot(files int) []byte {
+func benchmarkSnapshot(files int) liveEvent {
 	library := make([]liveFile, files)
 	for i := range library {
 		library[i] = liveFile{Name: fmt.Sprintf("Some Sound Name %d", i), Ext: ".ogg"}
@@ -60,7 +60,7 @@ func benchmarkSnapshot(files int) []byte {
 	for slot := 0; slot < soundboardSoundCount; slot++ {
 		event.Slots = append(event.Slots, liveSlot{Slot: slot, ID: fmt.Sprint(1e17 + slot), Name: fmt.Sprintf("Board %d", slot), Volume: 1, CanSend: true, Username: "someone", Avatar: "https://cdn.discordapp.com/avatars/1/2.webp", Guild: guildID})
 	}
-	return liveFrame(event)
+	return event
 }
 
 // Sends one 600-file library snapshot to N compressed WebSocket clients, as a
@@ -94,7 +94,7 @@ func BenchmarkBroadcastSnapshot(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				for _, c := range servers {
-					if err := c.WriteMessage(websocket.TextMessage, compactLiveFrame(frame)); err != nil {
+					if err := c.WriteMessage(websocket.TextMessage, compactSnapshot(frame)); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -103,7 +103,7 @@ func BenchmarkBroadcastSnapshot(b *testing.B) {
 		b.Run(fmt.Sprintf("shared/clients=%d", clients), func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				shared := newOutboundFrame(frame)
+				shared := newSnapshotFrame(frame, nil)
 				for _, c := range servers {
 					message, err := shared.message(protocolCompact)
 					if err != nil {

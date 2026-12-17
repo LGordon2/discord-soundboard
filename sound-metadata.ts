@@ -68,13 +68,16 @@ export const decorateSoundMetadata = (root: ParentNode) => {
     for (const card of cards) {
         const name = card.getAttribute('data-soundname') || '';
         if (!name) continue;
+        const entry = metadata[name];
+        const previous = decoratedCards.get(card);
+        // Volume and creation time are read on demand, only visible fields affect the card.
+        if (previous?.enabled === enabled && previous.name === name &&
+            previous.entry?.description === entry?.description &&
+            previous.entry?.emoji_id === entry?.emoji_id && previous.entry?.emoji_name === entry?.emoji_name) continue;
         const heading = card.querySelector('h5');
         if (heading) heading.title = name;
-        const entry = metadata[name];
         const descriptionText = entry?.description.trim() || '';
         card.classList.toggle('has-description', enabled && descriptionText.length > 0);
-        const previous = decoratedCards.get(card);
-        if (previous?.enabled === enabled && previous.name === name && previous.entry === entry) continue;
         decoratedCards.set(card, { enabled, name, entry });
         // Rebuild only metadata decorations; leave controls and their state intact.
         card.querySelectorAll('.sound-emoji, .sound-description, [data-edit-description]').forEach(node => node.remove());

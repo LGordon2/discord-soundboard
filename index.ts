@@ -7,7 +7,7 @@ import { initMobilePreview, decorateMobilePreview, refreshMobilePreview } from '
 import { enableDragDropTouch } from '@dragdroptouch/drag-drop-touch';
 import { isSwitching, switchSound, reconcileSwitches, applySharedSwitches, switchingSoundNames } from './swap-feedback';
 import { connectBoard } from './live-updates';
-import { initUIPreview, syncLibraryPreview, syncLibraryAvailability, recordRecentSound } from './ui-preview';
+import { initUIPreview, syncLibraryPreview, refreshLibrarySearch, syncLibraryAvailability, recordRecentSound } from './ui-preview';
 import { initSoundMetadata, decorateSoundMetadata, refreshSoundMetadata } from './sound-metadata';
 
 (window as any)._addStats = {};
@@ -88,47 +88,40 @@ const iconLoad = (el: any, iconType: any) => {
 
 const highlightSound = (el: HTMLElement, audio: HTMLAudioElement) => {estimateSoundProgress(el, audio.duration);};
 
-const playingAudio: Record<string, any> = {};
+const playingAudio = new Map<string, HTMLAudioElement>();
 let previewVersion = 0;
 const stopBoardPreviews = () => {
     previewVersion++;
-    Object.values(playingAudio).forEach(audio => audio.pause());
+    playingAudio.forEach(audio => audio.pause());
+    playingAudio.clear();
     document.querySelectorAll<HTMLElement>('#playable-sounds .sound-playing').forEach(stopSoundProgress);
 };
 
 
-/**
- *    Mute sounds | Play send sounds | IsSendSound? || Sound played?
- * 1.     F       |  F               | F            || T
- * 2.     F       |  F               | T            || F
- * 3.     F       |  T               | F            || F
- * 4.     F       |  T               | T            || T
- * 5.     T       |  x               | x            || F
- * 
- * The second parameter indicates that the sound was sent through the websocket.
- */
-const playSound = (elId: any, soundId: string, sent: boolean) => {
-    sent = sent === undefined ? false : sent
-    if (sent && (muted.state || !shouldPlaySendSounds.state)) return;
+// Sent sounds are optional local echoes of Discord events.
+const playSound = (elId: string | null | undefined, soundId: string, sent = false) => {
+    if (muted.state || (sent && !shouldPlaySendSounds.state)) return;
     if (!sent) {
         stopLibraryPreview();
         stopBoardPreviews();
     }
-    const version = previewVersion;
-    if (playingAudio[soundId]) {
-        playingAudio[soundId].pause();
-    }
+    playingAudio.get(soundId)?.pause();
     const audio = new Audio(`https://cdn.discordapp.com/soundboard-sounds/${soundId}`);
-    const card = document.getElementById(elId) || Array.from(document.querySelectorAll<HTMLElement>('.sound-card')).find(card => card.getAttribute('data-soundid') === soundId);
+    const el = elId ? document.getElementById(elId) : null;
+    const card = el || Array.from(document.querySelectorAll<HTMLElement>('.sound-card')).find(card => card.getAttribute('data-soundid') === soundId);
     const volume = Number(card?.getAttribute('data-volume') ?? 1);
     audio.volume = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 1;
-    playingAudio[soundId] = audio;
+    playingAudio.set(soundId, audio);
+    const release = () => {
+        if (playingAudio.get(soundId) === audio) playingAudio.delete(soundId);
+    };
+    for (const event of ['ended', 'error', 'pause']) audio.addEventListener(event, release, {once: true});
     // Count actual user previews once, excluding muted/failed playback and the
     // automatic local echoes of sends to Discord.
     if (!sent) {
         audio.addEventListener('playing', () => {
-            if (version !== previewVersion) return;
-            recordRecentSound(document.getElementById(elId)?.getAttribute('data-soundname') || '');
+            if (playingAudio.get(soundId) !== audio) return;
+            recordRecentSound(card?.getAttribute('data-soundname') || '');
             void fetch('/analytics/play', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
@@ -137,20 +130,20 @@ const playSound = (elId: any, soundId: string, sent: boolean) => {
             }).catch(() => { /* Analytics must never interrupt playback. */ });
         }, { once: true });
     }
-    let el = undefined;
-    if (elId) {
-        el = document.querySelector<HTMLElement>('#' + elId)
-    }
     if (el) trackSoundProgress(el, audio);
-    audio.addEventListener("canplaythrough", () => {
-        if (!sent && version !== previewVersion) return;
-        if (!muted.state) {
-            if (!sent || sent && shouldPlaySendSounds.state) {
-                void audio.play().catch(() => {if(el)stopSoundProgress(el);});
-            }
-        }
-    });
-}
+    const start = () => {
+        if (playingAudio.get(soundId) !== audio) return;
+        if (muted.state || (sent && !shouldPlaySendSounds.state)) { release(); return; }
+        void audio.play().catch(() => {
+            if (playingAudio.get(soundId) !== audio) return;
+            release();
+            if (el) stopSoundProgress(el);
+        });
+    };
+    // Manual previews can start buffering inside the tap, preserving user activation.
+    if (sent) audio.addEventListener('canplaythrough', start, {once: true});
+    else start();
+};
 
 const muteSounds = (ev: any) => {
     muted.update(ev.target.checked)
@@ -376,7 +369,7 @@ initUIPreview();
 initAccountHeader();
 initLibraryPreview(recordRecentSound, () => Boolean(muted.state), stopBoardPreviews);
 initMobilePreview();
-initSoundMetadata(syncLibraryPreview);
+initSoundMetadata(refreshLibrarySearch);
 let uploadReady: Promise<() => void> | undefined;
 document.getElementById('open-sound-upload')?.addEventListener('click', async () => {
     if (!document.body.classList.contains('ui-preview')) return;

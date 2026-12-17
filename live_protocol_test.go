@@ -66,10 +66,15 @@ func TestLiveProtocolAtomicBatchAndEscaping(t *testing.T) {
 
 func TestTupleLibraryProtocolCompatibility(t *testing.T) {
 	files := []liveFile{{Name: `Quote " & <sound> 😂`, Ext: ".ogg"}, {Name: "Variant", Ext: ".mp3"}}
-	original := liveFrame(liveEvent{Type: "board", Full: true, Library: &files, Slots: []liveSlot{{Slot: 0, CanRemove: true}}})
+	snapshot := liveEvent{Type: "board", Full: true, Library: &files, Slots: []liveSlot{{Slot: 0, CanRemove: true}}}
+	original := liveFrame(snapshot)
 	loading := switchStateFrame(SharedSwitchSnapshot{Epoch: "test", Version: 1, Pending: []SharedSwitch{{Slot: 0, Name: "Variant"}}})
 	batch := append(append([]byte{}, original...), loading...)
-	packed := compactLiveFrame(batch)
+	frame := newSnapshotFrame(snapshot, loading)
+	packed := frame.payload(protocolCompact)
+	if !bytes.Equal(frame.payload(protocolJSON), batch) || !bytes.Equal(frame.payload(protocolLegacy), legacyLiveFrame(batch)) {
+		t.Fatal("v1 or legacy batch changed")
+	}
 	lines := bytes.Split(bytes.TrimSpace(packed), []byte{'\n'})
 	if len(lines) != 2 || !bytes.Equal(lines[1], bytes.TrimSpace(loading)) {
 		t.Fatal("loading state changed or lost")
@@ -92,11 +97,11 @@ func TestTupleLibraryProtocolCompatibility(t *testing.T) {
 	if !bytes.Contains(legacyLiveFrame(batch), []byte(`class="add-sound-component`)) {
 		t.Fatal("HTML compatibility lost")
 	}
-	if !bytes.Equal(compactLiveFrame(loading), loading) {
+	if !bytes.Equal(newOutboundFrame(loading).payload(protocolCompact), loading) {
 		t.Fatal("small live events should be untouched")
 	}
 	empty := []liveFile{}
-	emptyFrame := compactLiveFrame(liveFrame(liveEvent{Type: "board", Library: &empty}))
+	emptyFrame := newSnapshotFrame(liveEvent{Type: "board", Library: &empty}, nil).payload(protocolCompact)
 	if !bytes.Contains(emptyFrame, []byte(`"library":[]`)) {
 		t.Fatal("empty snapshot must clear old library")
 	}
@@ -106,8 +111,9 @@ func TestTupleLibrarySize(t *testing.T) {
 	for i := 0; i < 596; i++ {
 		files = append(files, liveFile{Name: fmt.Sprintf("Sound %d & quote", i), Ext: ".ogg"})
 	}
-	object := liveFrame(liveEvent{Type: "board", Full: true, Library: &files})
-	tuples := compactLiveFrame(object)
+	snapshot := liveEvent{Type: "board", Full: true, Library: &files}
+	object := liveFrame(snapshot)
+	tuples := compactSnapshot(snapshot)
 	if len(tuples) >= len(object) {
 		t.Fatal("tuples did not reduce decoded size")
 	}
